@@ -433,6 +433,79 @@
     $('.js-dock-pdf', dock).addEventListener('click', doPrint);
   }
 
+  /* ---------- Busca flutuante (nome da fórmula ou ativo) ---------- */
+  const fsearchEl = $('.js-fsearch');
+  if (fsearchEl) {
+    const input = $('.js-fsearch-input', fsearchEl);
+    const resBox = $('.js-fsearch-res', fsearchEl);
+    const clearBtn = $('.js-fsearch-clear', fsearchEl);
+    const stripAcc = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '');
+    const norm = s => stripAcc(s).toLowerCase().trim();
+    const idx = ALL.map(p => ({
+      p,
+      hay: norm(`${p.titulo} ${p.nome || ''} ${p.categoria} ${p.tipo} ${p.id}`),
+      ativos: nutriRows(p).map(r => ({ name: r.name, unit: r.unit, n: norm(r.name) })),
+    }));
+    const hi = (text, q) => {
+      const i = norm(text).indexOf(q);
+      if (i < 0) return esc(text);
+      return esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + q.length)) + '</mark>' + esc(text.slice(i + q.length));
+    };
+    let items = [], active = -1;
+    const setExpanded = v => input.setAttribute('aria-expanded', String(v));
+    const close = () => { resBox.hidden = true; active = -1; setExpanded(false); };
+    const paint = () => $$('.fsearch__item', resBox).forEach((el, i) => el.classList.toggle('is-active', i === active));
+    const search = () => {
+      const raw = input.value.trim();
+      clearBtn.hidden = !raw;
+      if (!raw) { close(); return; }
+      const q = norm(raw);
+      const toks = q.split(/\s+/).filter(Boolean);
+      const out = [];
+      for (const row of idx) {
+        const combinedHay = row.hay + ' ' + row.ativos.map(a => a.n).join(' ');
+        if (!toks.every(t => combinedHay.includes(t))) continue;
+        if (row.hay.includes(q)) { out.push({ p: row.p, sub: `${row.p.tipo} · ${row.p.categoria}`, titleQ: q }); continue; }
+        const m = row.ativos.find(a => a.n.includes(q));
+        if (m) out.push({ p: row.p, sub: `Tabela nutricional: ${m.name}${m.unit ? ` (${m.unit})` : ''} · ${row.p.categoria}`, titleQ: '' });
+        else out.push({ p: row.p, sub: `${row.p.tipo} · ${row.p.categoria}`, titleQ: '' });
+      }
+      items = out.slice(0, 24);
+      setExpanded(true);
+      if (!items.length) {
+        resBox.innerHTML = `<div class="fsearch__empty">Nenhuma fórmula encontrada para "${esc(raw)}".</div>`;
+        resBox.hidden = false; active = -1;
+        return;
+      }
+      resBox.innerHTML = `<div class="fsearch__count">${out.length} fórmula${out.length === 1 ? '' : 's'} encontrada${out.length === 1 ? '' : 's'}</div>`
+        + items.map(it => `<div class="fsearch__item" role="option" data-id="${esc(it.p.id)}"><b>${it.titleQ ? hi(it.p.titulo, it.titleQ) : esc(it.p.titulo)}</b><span>${esc(it.sub)}</span></div>`).join('');
+      resBox.hidden = false;
+      active = -1;
+    };
+    const goTo = id => {
+      const p = ALL.find(x => x.id === id);
+      if (!p) return;
+      close();
+      input.blur();
+      const jump = () => { const t = document.getElementById(id); if (t) { t.scrollIntoView({ behavior: 'smooth', block: 'start' }); history.replaceState(null, '', '#' + id); } };
+      if (state.linha !== 'todas') { state.linha = 'todas'; render(); requestAnimationFrame(jump); }
+      else jump();
+    };
+    let tm;
+    input.addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(search, 150); });
+    input.addEventListener('focus', () => { if (input.value.trim() && resBox.hidden) search(); });
+    input.addEventListener('keydown', e => {
+      if (resBox.hidden || !items.length) return;
+      if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(active + 1, items.length - 1); paint(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(active - 1, 0); paint(); }
+      else if (e.key === 'Enter') { e.preventDefault(); const it = items[active] || items[0]; if (it) goTo(it.p.id); }
+      else if (e.key === 'Escape') { close(); input.blur(); }
+    });
+    resBox.addEventListener('click', e => { const it = e.target.closest('.fsearch__item'); if (it) goTo(it.dataset.id); });
+    clearBtn.addEventListener('click', () => { input.value = ''; clearBtn.hidden = true; close(); input.focus(); });
+    document.addEventListener('click', e => { if (!fsearchEl.contains(e.target)) close(); });
+  }
+
   /* ---------- Barra de opções (só com ?editar=1) ---------- */
   const bar = $('.cbar');
   if (EDIT && bar) {

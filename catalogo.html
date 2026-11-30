@@ -23,7 +23,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="assets/css/catalog.css?v=20261124a">
+<link rel="stylesheet" href="assets/css/catalog.css?v=20261130a">
 </head>
 <body>
 <!-- Google Tag Manager (noscript) -->
@@ -81,11 +81,21 @@ src="https://www.facebook.com/tr?id=1024961890342249&ev=PageView&noscript=1" alt
   </a>
 </nav>
 
+<!-- Busca flutuante de fórmulas (versão do lead) -->
+<div class="fsearch js-fsearch" role="search">
+  <div class="fsearch__bar">
+    <span class="fsearch__ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.8"/><path d="M21 21l-4.3-4.3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+    <input type="text" class="fsearch__input js-fsearch-input" placeholder="Buscar fórmula ou ativo (ex.: cafeína, colágeno…)" autocomplete="off" aria-label="Buscar fórmula ou ativo" role="combobox" aria-expanded="false" aria-controls="fsearch-res" aria-autocomplete="list">
+    <button type="button" class="fsearch__clear js-fsearch-clear" aria-label="Limpar busca" hidden>✕</button>
+  </div>
+  <div class="fsearch__res js-fsearch-res" id="fsearch-res" role="listbox" hidden></div>
+</div>
+
 <div class="toast js-toast" role="status"></div>
 
 <script defer src="assets/js/data.js?v=20261106c"></script>
 <script defer src="/api/catalog"></script>
-<script defer src="assets/js/catalog.js?v=20261127a"></script>
+<script defer src="assets/js/catalog.js?v=20261130a"></script>
 
 <!-- ================= AVISO DE COOKIES ================= -->
 <div class="cookie-aviso js-cookie-aviso" role="dialog" aria-live="polite" hidden>

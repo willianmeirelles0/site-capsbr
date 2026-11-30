@@ -62,6 +62,26 @@ input{font:inherit}
 .dock__wa{background:var(--g);color:#fff}
 .dock__wa:hover{background:var(--g-2)}
 
+/* ---------- Busca flutuante de fórmulas ---------- */
+.is-edit .fsearch{display:none}
+.fsearch{position:fixed;top:max(20px,env(safe-area-inset-top));left:50%;translate:-50% 0;z-index:26;width:min(480px,calc(100vw - 32px))}
+.fsearch__bar{position:relative;display:flex;align-items:center;gap:10px;height:50px;padding:0 18px;border-radius:999px;background:rgba(255,255,255,.78);border:1px solid var(--border);box-shadow:0 20px 50px -20px rgba(6,40,35,.45);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
+.fsearch__ic{flex:none;width:17px;height:17px;color:var(--muted)}
+.fsearch__ic svg{width:100%;height:100%}
+.fsearch__input{flex:1;min-width:0;height:100%;border:0;background:transparent;outline:0;font-size:14.5px;color:var(--text)}
+.fsearch__input::placeholder{color:var(--dim)}
+.fsearch__clear{flex:none;width:22px;height:22px;display:flex;align-items:center;justify-content:center;border-radius:50%;color:var(--dim);font-size:12px}
+.fsearch__clear:hover{background:var(--surface);color:var(--text)}
+.fsearch__res{position:absolute;top:calc(100% + 8px);left:0;right:0;max-height:min(60vh,420px);overflow-y:auto;background:#fff;border:1px solid var(--border);border-radius:20px;box-shadow:0 30px 70px -20px rgba(6,40,35,.35);padding:8px}
+.fsearch__res[hidden]{display:none}
+.fsearch__count{padding:8px 12px 6px;font-family:var(--f-mono);font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.fsearch__empty{padding:20px 12px;font-size:13.5px;color:var(--muted);text-align:center}
+.fsearch__item{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:12px;cursor:pointer}
+.fsearch__item:hover,.fsearch__item.is-active{background:var(--surface)}
+.fsearch__item b{font-size:13.5px;font-weight:600;line-height:1.35}
+.fsearch__item b mark{background:rgba(20,72,63,.14);color:var(--g-2);border-radius:3px;padding:0 1px}
+.fsearch__item span{font-size:11.5px;color:var(--muted)}
+
 .toast{position:fixed;left:50%;bottom:96px;z-index:30;translate:-50% 20px;padding:12px 18px;border-radius:999px;background:var(--deep);color:#fff;font-size:14px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .3s,translate .4s var(--ease)}
 .toast.is-on{opacity:1;translate:-50% 0}
 
@@ -431,7 +451,7 @@ a.toc__row:active .toc__ar{opacity:1;transform:translateX(1mm)}
 @media screen and (min-width:900px){
   body{background:var(--desk)}
   .pages{zoom:1;display:flex;flex-direction:column;align-items:center;padding:56px 24px 160px;gap:28px}
-  .page{width:100%;max-width:1120px;height:auto;min-height:0;margin:0 auto;padding:64px 72px;border-radius:32px;overflow:hidden;box-shadow:0 1px 0 rgba(0,0,0,.03),0 24px 56px -32px rgba(6,40,35,.2)}
+  .page{width:100%;max-width:1120px;height:auto;min-height:0;margin:0 auto;padding:64px 72px;border-radius:32px;overflow:hidden;box-shadow:0 1px 0 rgba(0,0,0,.03),0 24px 56px -32px rgba(6,40,35,.2);scroll-margin-top:96px}
   .dock{left:50%;right:auto;translate:-50% 0}
 
   .mono,.ph__r,.tag,.code,.eyebrow .num{font-size:12px}
@@ -663,7 +683,10 @@ a.toc__row:active .toc__ar{opacity:1;transform:translateX(1mm)}
 @media screen and (max-width:899px){
   body{background:#e4e9e6}
   .pages{zoom:1;display:block;padding:12px 10px 104px}
-  .page{width:auto;height:auto;min-height:0;margin:0 0 12px;padding:26px 20px 22px;border-radius:22px;font-size:15px;overflow:hidden;box-shadow:0 1px 0 rgba(0,0,0,.04)}
+  .page{width:auto;height:auto;min-height:0;margin:0 0 12px;padding:26px 20px 22px;border-radius:22px;font-size:15px;overflow:hidden;box-shadow:0 1px 0 rgba(0,0,0,.04);scroll-margin-top:80px}
+  .fsearch{top:max(10px,env(safe-area-inset-top));width:calc(100vw - 20px)}
+  .fsearch__bar{height:46px;padding:0 14px}
+  .fsearch__res{border-radius:18px}
   .mono,.ph__r,.tag,.code,.eyebrow .num{font-size:10.5px}
   .h2{font-size:31px}
   .lead{font-size:15.5px;line-height:1.55}
@@ -897,7 +920,7 @@ a.toc__row:active .toc__ar{opacity:1;transform:translateX(1mm)}
 @page{size:A4;margin:0}
 @media print{
   html,body{background:#fff}
-  .cbar,.toast,.dock,.intro{display:none!important}
+  .cbar,.toast,.dock,.intro,.fsearch{display:none!important}
   .pages{display:block;padding:0;gap:0;zoom:1!important}
   .page{box-shadow:none;margin:0}
 }
