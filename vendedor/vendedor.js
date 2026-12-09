@@ -82,12 +82,15 @@ $('#pwForm').addEventListener('submit', async e => {
   if (r.status === 401 && !r.data.error?.includes('senha atual')) return showLogin('Sua sessão expirou. Entre de novo.');
   if (!r.ok) return showErr(err, r.data.error || 'Não foi possível trocar a senha.');
   $('#pwForm').reset();
-  toast('Senha alterada. As outras sessões foram encerradas.', 'ok');
+  $('#pwOk').hidden = false;
+  $('#pwAvancar').focus();
 });
+$('#pwAvancar').addEventListener('click', () => { $('#pwOk').hidden = true; tab('formulas'); });
 
 
 /* ---------- abas ---------- */
 function tab(name) {
+  if (name !== 'conta') $('#pwOk').hidden = true;
   $$('#tabs button').forEach(b => b.classList.toggle('is-active', b.dataset.tab === name));
   $$('.vtab').forEach(v => { v.hidden = v.dataset.tab !== name; });
   if (name === 'propostas') loadPropostas();
