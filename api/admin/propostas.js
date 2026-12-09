@@ -14,6 +14,7 @@ import { getCatalog } from '../_lib/catalog.js';
 import { getProposta, saveProposta, deleteProposta, listPropostas } from '../_lib/store.js';
 import { clean } from '../../admin/validate.js';
 import { audit, ADMIN } from '../_lib/audit.js';
+import { isDoVendedor } from '../_lib/propvendedor.js';
 
 const newId = () => crypto.randomBytes(6).toString('base64url');
 const round2 = n => Math.round(n * 100) / 100;
@@ -102,6 +103,9 @@ export const PUT = guarded(async req => {
   if (!id) return json({ error: 'Falta o id da proposta.' }, 400);
   const existing = await getProposta(id);
   if (!existing) return json({ error: 'Proposta não encontrada.' }, 404);
+  // propostas do vendedor têm quantidade e desconto validados por regra própria;
+  // o Admin decide o desconto em Aprovações (o editor daqui não conhece essas regras)
+  if (isDoVendedor(existing)) return json({ error: 'Esta proposta foi criada por um vendedor. Ela é editada na área do vendedor; o desconto é decidido em Aprovações.' }, 409);
   return upsert(req, existing);
 }, { mutating: true });
 

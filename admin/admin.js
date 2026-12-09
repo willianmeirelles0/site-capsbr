@@ -22,7 +22,8 @@ const state = {
   baseJSON: '',
   errors: [],
   view: 'produtos',
-  q: '', tipo: '',
+  q: '', tipo: '', forn: '',
+  sel: new Set(),    // códigos marcados para edição em massa
   saving: false,
 };
 
@@ -133,6 +134,7 @@ async function loadAll() {
   $('#app').hidden = false;
   offerRecovery();
   go(location.hash.slice(1) || 'produtos');
+  loadAprovacoes(true); // contador de pedidos de desconto no menu
 }
 
 function setDraft(cat, asBase = false) {
@@ -205,7 +207,7 @@ function showBanner(kind, text, actions = []) {
 function hideBanner() { const b = $('#banner'); b.hidden = true; delete b.dataset.kind; }
 
 /* ---------- navegação ---------- */
-const TITLES = { produtos: 'Produtos', campanha: 'Campanha', valores: 'Custos do pedido', contato: 'Contato e avisos', catalogo: 'Catálogo', propostas: 'Propostas', historico: 'Histórico', backup: 'Backup', equipe: 'Equipe', auditoria: 'Auditoria' };
+const TITLES = { produtos: 'Produtos', campanha: 'Campanha', valores: 'Custos do pedido', contato: 'Contato e avisos', catalogo: 'Catálogo', propostas: 'Propostas', historico: 'Histórico', backup: 'Backup', equipe: 'Equipe', auditoria: 'Auditoria', aprovacoes: 'Aprovações', custos: 'Custos e comissões', parametros: 'Parâmetros comerciais' };
 function go(view) {
   if (!TITLES[view]) view = 'produtos';
   state.view = view;
@@ -220,6 +222,9 @@ function go(view) {
   if (view === 'propostas') loadPropostas();
   if (view === 'equipe') loadEquipe();
   if (view === 'auditoria') loadAuditoria(true);
+  if (view === 'aprovacoes') loadAprovacoes();
+  if (view === 'custos') loadCustos();
+  if (view === 'parametros') loadParametros();
   window.scrollTo(0, 0);
 }
 $('#nav').addEventListener('click', e => { const b = e.target.closest('button[data-view]'); if (b) go(b.dataset.view); });
@@ -240,9 +245,10 @@ const productErrors = i => state.errors.filter(e => e.index === i);
 function renderProducts() {
   const list = state.draft.products;
   const q = state.q.trim().toLowerCase();
-  const filtering = !!(q || state.tipo);
+  const filtering = !!(q || state.tipo || state.forn);
+  renderFornFilter();
   const rows = list.map((p, i) => ({ p, i })).filter(({ p }) =>
-    (!state.tipo || p.tipo === state.tipo) &&
+    (!state.tipo || p.tipo === state.tipo) && fornMatch(p) &&
     (!q || [p.titulo, p.nome, p.id, p.categoria, p.slug].join(' ').toLowerCase().includes(q)));
   $('#pTable tbody').innerHTML = rows.map(({ p, i }) => {
     const errs = productErrors(i);
@@ -250,6 +256,7 @@ function renderProducts() {
     const last = keys.length ? p.volumes[keys[keys.length - 1]] : null;
     const img = IMG_BY_TIPO[p.tipo] || 'capsulas';
     return `<tr data-i="${i}" class="${errs.length ? 'is-err' : ''}${p.ativo === false ? ' is-off' : ''}">
+      <td class="c-sel"><input type="checkbox" data-act="sel" ${state.sel.has(p.id) ? 'checked' : ''} aria-label="Selecionar ${esc(p.id)}"></td>
       <td><div class="ord"><input type="number" class="ord-pos" inputmode="numeric" min="1" max="${list.length}" value="${i + 1}" data-i="${i}" title="Posição" ${filtering ? 'disabled' : ''}>
         <button class="icon-btn" data-act="up" title="Subir" ${i === 0 || filtering ? 'disabled' : ''}>↑</button>
         <button class="icon-btn" data-act="down" title="Descer" ${i === list.length - 1 || filtering ? 'disabled' : ''}>↓</button></div></td>
@@ -268,6 +275,8 @@ function renderProducts() {
   }).join('');
   $('#pEmpty').hidden = rows.length > 0;
   $('#pEmpty').textContent = list.length ? 'Nenhum produto encontrado com esse filtro.' : 'Nenhum produto. Clique em "+ Novo produto".';
+  visibleIds = rows.map(({ p }) => p.id);
+  updateBulkBar();
 }
 
 $('#q').addEventListener('input', e => { state.q = e.target.value; renderProducts(); });
@@ -304,6 +313,11 @@ $('#pTable tbody').addEventListener('click', async e => {
 });
 $('#pTable tbody').addEventListener('change', e => {
   if (e.target.classList.contains('ord-pos')) return moveProduct(e.target);
+  if (e.target.dataset.act === 'sel') {
+    const p = state.draft.products[+e.target.closest('tr').dataset.i];
+    if (e.target.checked) state.sel.add(p.id); else state.sel.delete(p.id);
+    return updateBulkBar();
+  }
   if (e.target.dataset.act !== 'ativo') return;
   const i = +e.target.closest('tr').dataset.i;
   state.draft.products[i].ativo = e.target.checked;
@@ -908,15 +922,16 @@ async function loadPropostas() {
   renderPropostas();
 }
 function renderPropostas() {
+  const ST = { pendente: '<span class="pill pill--ended">Aguardando aprovação</span>', recusada: '<span class="pill pill--off">Desconto recusado</span>' };
   $('#propBody').innerHTML = prop.list.map(p => `<tr data-id="${esc(p.id)}">
-    <td><b>${esc(p.cliente || '(sem nome)')}</b></td>
+    <td><b>${esc(p.cliente || '(sem nome)')}</b>${p.origem === 'vendedor' ? `<br><small class="muted">Vendedor: ${esc(p.vendedorNome || '')}${p.resumo && p.resumo.totais ? ` · comissão ${brl(p.resumo.totais.comissao)}` : ''}</small> ${(p.aprovacao && ST[p.aprovacao.status]) || ''}` : ''}</td>
     <td class="num">${(p.produtos || []).length}</td>
     <td>${p.mostrarPrecos === false ? 'Ocultos' : 'Visíveis'}</td>
     <td>${p.atualizadoEm ? new Date(p.atualizadoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''}</td>
     <td><div class="acts">
       <button class="icon-btn" data-act="copy" title="Copiar link">⎘</button>
       <a class="icon-btn" href="/proposta.html?id=${encodeURIComponent(p.id)}" target="_blank" rel="noopener" title="Abrir">↗</a>
-      <button class="icon-btn" data-act="edit" title="Editar">✎</button>
+      ${p.origem === 'vendedor' ? (p.aprovacao && p.aprovacao.status === 'pendente' ? '<button class="icon-btn" data-act="aprov" title="Ver pedido de desconto">✓</button>' : '') : '<button class="icon-btn" data-act="edit" title="Editar">✎</button>'}
       <button class="icon-btn icon-btn--del" data-act="del" title="Excluir">🗑</button>
     </div></td>
   </tr>`).join('');
@@ -931,6 +946,7 @@ $('#propBody').addEventListener('click', async e => {
   const doc = prop.list.find(p => p.id === id);
   if (!doc) return;
   if (el.dataset.act === 'edit') openPropEditor(doc);
+  else if (el.dataset.act === 'aprov') go('aprovacoes');
   else if (el.dataset.act === 'copy') {
     const url = propostaLink(id);
     try { await navigator.clipboard.writeText(url); toast('Link copiado'); } catch { prompt('Copie o link da proposta:', url); }
@@ -1137,3 +1153,321 @@ $('#audReload').addEventListener('click', () => loadAuditoria(true));
 $('#audMore').addEventListener('click', () => loadAuditoria(false));
 let audTimer;
 $('#audQ').addEventListener('input', () => { clearTimeout(audTimer); audTimer = setTimeout(() => loadAuditoria(true), 300); });
+
+/* =========================================================
+   PRODUTOS · filtro por fornecedor e edição de preços em massa
+   A edição muda só o rascunho; nada vai ao site até "Salvar e publicar".
+   ========================================================= */
+const SEM_FORN = '__padrao';
+let visibleIds = [];
+const fornNome = p => (p.fornecedor && p.fornecedor.nome) || '';
+const fornMatch = p => !state.forn || (state.forn === SEM_FORN ? !fornNome(p) : fornNome(p) === state.forn);
+function renderFornFilter() {
+  const sel = $('#fForn');
+  const nomes = [...new Set(state.draft.products.map(fornNome).filter(Boolean))].sort();
+  const html = `<option value="">Todos os fornecedores</option><option value="${SEM_FORN}">Sem fornecedor próprio (CapsExpress)</option>` + nomes.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+  sel.value = state.forn;
+}
+$('#fForn').addEventListener('change', e => { state.forn = e.target.value; renderProducts(); });
+
+function updateBulkBar() {
+  const ids = new Set(state.draft.products.map(p => p.id));
+  for (const id of [...state.sel]) if (!ids.has(id)) state.sel.delete(id);
+  const n = state.sel.size;
+  $('#bulkBar').hidden = n === 0;
+  $('#bulkCount').textContent = `${n} ${n === 1 ? 'selecionado' : 'selecionados'}`;
+  const all = $('#selAll');
+  const vis = visibleIds.filter(id => state.sel.has(id)).length;
+  all.checked = visibleIds.length > 0 && vis === visibleIds.length;
+  all.indeterminate = vis > 0 && vis < visibleIds.length;
+}
+$('#selAll').addEventListener('change', e => {
+  for (const id of visibleIds) e.target.checked ? state.sel.add(id) : state.sel.delete(id);
+  renderProducts();
+});
+$('#bulkAll').addEventListener('click', () => { visibleIds.forEach(id => state.sel.add(id)); renderProducts(); });
+$('#bulkNone').addEventListener('click', () => { state.sel.clear(); renderProducts(); });
+
+const round2 = n => Math.round(Number((n * 100).toPrecision(12))) / 100;
+const to90 = n => { const v = Math.floor(n) + 0.9; return round2(v + 1e-9 < n ? v + 1 : v); };
+function bulkNovoPreco(v, op, valor, arred) {
+  let n = op === 'soma' ? v + valor : op === 'pct' ? v * (1 + valor / 100) : valor;
+  n = round2(n);
+  if (arred === '90') n = to90(n);
+  return n;
+}
+function bulkPlano(cfg) {
+  const out = [];
+  for (const p of state.draft.products) {
+    if (!state.sel.has(p.id)) continue;
+    for (const [q, par] of Object.entries(p.volumes || {})) {
+      if (!cfg.faixas.has(Number(q))) continue;
+      const [de, por] = par.map(Number);
+      const semPromo = por === de;
+      let nde = de, npor = por;
+      if (cfg.alvo !== 'campanha') nde = bulkNovoPreco(de, cfg.op, cfg.valor, cfg.arred);
+      if (cfg.alvo === 'ambos' || (cfg.alvo === 'campanha' && !semPromo)) npor = bulkNovoPreco(por, cfg.op, cfg.valor, cfg.arred);
+      if (cfg.alvo === 'normal' && semPromo) npor = nde;
+      if (cfg.alvo === 'ambos' && semPromo) npor = nde;
+      if (nde !== de || npor !== por) out.push({ p, q, de, por, nde, npor });
+    }
+  }
+  return out;
+}
+
+$('#bulkEdit').addEventListener('click', async () => {
+  const sel = state.draft.products.filter(p => state.sel.has(p.id));
+  if (!sel.length) return;
+  const qtds = [...new Set(sel.flatMap(p => Object.keys(p.volumes || {}).map(Number)))].sort((a, b) => a - b);
+  const html = `<div class="bulk-form">
+    <p class="muted">${sel.length} ${sel.length === 1 ? 'fórmula selecionada' : 'fórmulas selecionadas'}. A mudança entra no rascunho; confira e depois clique em <b>Salvar e publicar</b>.</p>
+    <label class="field"><span>O que fazer com o preço por unidade</span><select id="bkOp">
+      <option value="soma">Somar um valor em R$ (use negativo para reduzir)</option>
+      <option value="pct">Somar um percentual (use negativo para reduzir)</option>
+      <option value="fixo">Definir um valor fixo em R$</option></select></label>
+    <label class="field"><span>Valor</span><input type="text" id="bkVal" inputmode="decimal" placeholder="1,00"></label>
+    <div class="field"><span>Faixas de quantidade</span><div class="bk-qtds">${qtds.map(q => `<label class="chk-inline"><input type="checkbox" value="${q}" checked> ${fmtInt(q)} un.</label>`).join('')}</div></div>
+    <label class="field"><span>Aplicar em</span><select id="bkAlvo">
+      <option value="normal">Preço normal (usado no catálogo e nas propostas)</option>
+      <option value="ambos">Preço normal e preço da campanha</option>
+      <option value="campanha">Só o preço da campanha (onde houver)</option></select></label>
+    <label class="field"><span>Arredondamento</span><select id="bkArred"><option value="">Nenhum</option><option value="90">Para cima, terminando em ,90</option></select></label>
+    <div class="bk-prev" id="bkPrev"></div>
+  </div>`;
+  const read = () => ({
+    op: $('#bkOp').value, valor: toNumber($('#bkVal').value), alvo: $('#bkAlvo').value, arred: $('#bkArred').value,
+    faixas: new Set($$('.bk-qtds input:checked').map(i => Number(i.value))),
+  });
+  const preview = () => {
+    const cfg = read();
+    if (!Number.isFinite(cfg.valor) || (cfg.op === 'fixo' && !(cfg.valor > 0))) { $('#bkPrev').innerHTML = '<span class="muted">Informe o valor.</span>'; return; }
+    const plano = bulkPlano(cfg);
+    const neg = plano.filter(x => !(x.nde > 0) || !(x.npor > 0)).length;
+    $('#bkPrev').innerHTML = `<b>${plano.length} ${plano.length === 1 ? 'preço muda' : 'preços mudam'}.</b>${neg ? ` <span class="err">${neg} ficariam zerados ou negativos e serão ignorados.</span>` : ''}
+      <ul>${plano.slice(0, 6).map(x => `<li>${esc(x.p.id)} · ${fmtInt(x.q)} un.: ${brl(x.de)} → <b>${brl(x.nde)}</b>${x.por !== x.de || x.npor !== x.nde ? ` <small class="muted">(campanha ${brl(x.por)} → ${brl(x.npor)})</small>` : ''}</li>`).join('')}${plano.length > 6 ? `<li class="muted">e mais ${plano.length - 6}…</li>` : ''}</ul>`;
+  };
+  setTimeout(() => { const f = $('#mBody .bulk-form'); f.addEventListener('input', preview); f.addEventListener('change', preview); preview(); $('#bkVal').focus(); });
+  const ok = await modal({ title: 'Editar preços em massa', html, ok: 'Aplicar no rascunho' });
+  if (!ok) return;
+  const cfg = read(); // o corpo do modal continua no DOM depois de fechar
+  if (!Number.isFinite(cfg.valor) || (cfg.op === 'fixo' && !(cfg.valor > 0))) return toast('Valor inválido. Nada foi alterado.', 'err');
+  const plano = bulkPlano(cfg).filter(x => x.nde > 0 && x.npor > 0);
+  for (const x of plano) x.p.volumes[x.q] = [x.nde, x.npor];
+  if (plano.length) { refresh(); toast(`${plano.length} preços alterados no rascunho. Clique em "Salvar e publicar" para valer no site.`, 'ok'); }
+  else toast('Nenhum preço mudou.');
+});
+
+/* =========================================================
+   COMERCIAL · aprovações de desconto
+   ========================================================= */
+const pct = n => (n == null ? '' : Number(n).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + '%');
+const aprov = { pendentes: [], recentes: [] };
+async function loadAprovacoes(silent) {
+  const r = await api('/api/admin/comercial?r=aprovacoes');
+  if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
+  if (!r.ok) { if (!silent) toast(r.data.error || 'Erro ao carregar aprovações.', 'err'); return; }
+  Object.assign(aprov, r.data);
+  renderAprovCount();
+  if (state.view === 'aprovacoes') renderAprovacoes();
+}
+function renderAprovCount() {
+  const n = aprov.pendentes.length, b = $('#aprovCount');
+  b.hidden = !n; b.textContent = n;
+}
+function renderAprovacoes() {
+  $('#aprovEmpty').hidden = aprov.pendentes.length > 0;
+  $('#aprovPend').innerHTML = aprov.pendentes.map(a => `<div class="aprov" data-id="${esc(a.id)}">
+    <div class="aprov__head"><div><b>${esc(a.cliente || '(sem nome)')}</b> <span class="muted">· ${esc(a.vendedorNome || '')} · ${fmtData(a.pedidoEm)}</span></div>
+      <div class="acts"><button class="btn btn--sm btn--danger-ghost" data-ap="recusar">Recusar</button><button class="btn btn--sm btn--primary" data-ap="aprovar">Aprovar</button></div></div>
+    <p class="aprov__just">“${esc(a.justificativa)}”</p>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Fórmula</th><th class="num">Qtd</th><th class="num">Desconto</th><th class="num">Automático</th><th class="num">Preço final</th><th class="num">Produtos</th><th class="num">Comissão</th><th class="num">Líquido CapsBR</th><th class="num">Margem líq.</th></tr></thead><tbody>
+      ${a.linhas.map(l => `<tr class="${l.pedido ? 'is-ask' : ''}"><td><b>${esc(l.codigo)}</b> ${esc(l.titulo || '')}${l.erro ? `<br><small class="err">${esc(l.erro)}</small>` : ''}</td>
+        <td class="num">${fmtInt(l.quantidade)}</td><td class="num"><b>${pct(l.descontoPct)}</b></td><td class="num">${pct(l.descontoAutoPct)}</td>
+        <td class="num">${l.precoUnit != null ? brl(l.precoUnit) : ''}</td><td class="num">${l.produtos != null ? brl(l.produtos) : ''}</td>
+        <td class="num">${l.comissao != null ? `${brl(l.comissao)} <small class="muted">${pct(l.comissaoPct)}</small>` : ''}</td>
+        <td class="num ${l.liquido < 0 ? 'neg' : ''}">${l.liquido != null ? brl(l.liquido) : ''}</td><td class="num ${l.margemLiquidaPct < 0 ? 'neg' : ''}">${pct(l.margemLiquidaPct)}</td></tr>`).join('')}
+    </tbody></table></div>
+    ${a.totais ? `<p class="hint">Produtos ${brl(a.totais.produtos)} · total ao cliente ${brl(a.totais.total)} · comissão ${brl(a.totais.comissao)}</p>` : ''}
+  </div>`).join('');
+  $('#aprovHist').innerHTML = aprov.recentes.length ? aprov.recentes.map(a => `<tr><td>${esc(a.cliente || '(sem nome)')}</td><td>${esc(a.vendedorNome || '')}</td>
+    <td>${a.status === 'aprovada' ? '<span class="pill pill--on">Aprovado</span>' : a.status === 'recusada' ? '<span class="pill pill--off">Recusado</span>' : esc(a.status)}</td>
+    <td>${esc(a.nota || '')}</td><td>${fmtData(a.decididoEm)}</td></tr>`).join('') : '<tr><td colspan="5" class="muted">Nada decidido ainda.</td></tr>';
+}
+$('#aprovReload').addEventListener('click', () => loadAprovacoes());
+$('#aprovPend').addEventListener('click', async e => {
+  const b = e.target.closest('[data-ap]'); if (!b) return;
+  const id = b.closest('[data-id]').dataset.id, acao = b.dataset.ap;
+  const res = await modal({
+    title: acao === 'aprovar' ? 'Aprovar o desconto?' : 'Recusar o desconto?',
+    html: acao === 'aprovar' ? '<p>O link da proposta passa a abrir para o cliente com esse desconto.</p>' : '<p>O vendedor vê a recusa e precisa ajustar a proposta.</p>',
+    ok: acao === 'aprovar' ? 'Aprovar' : 'Recusar', danger: acao !== 'aprovar',
+    input: { label: 'Observação para o vendedor (opcional)', max: 300 },
+  });
+  if (!res) return;
+  const r = await api(`/api/admin/comercial?r=aprovacoes&id=${encodeURIComponent(id)}`, { method: 'POST', body: { acao, nota: res.value || '' } });
+  if (!r.ok) return toast(r.data.error || 'Erro ao decidir.', 'err');
+  Object.assign(aprov, r.data); renderAprovCount(); renderAprovacoes();
+  toast(acao === 'aprovar' ? 'Desconto aprovado. O link já abre.' : 'Desconto recusado.', 'ok');
+});
+
+/* =========================================================
+   COMERCIAL · custos e comissões (tabela privada)
+   ========================================================= */
+const cu = { data: null, itens: {}, baseJSON: '', q: '', f: 'ativos' };
+const cuDirty = () => !!cu.data && JSON.stringify(cu.itens) !== cu.baseJSON;
+function cuSet(data) {
+  cu.data = data;
+  cu.itens = clone(data.custos.itens || {});
+  // garante uma entrada por produto, com o fornecedor sugerido
+  for (const p of data.produtos) if (!cu.itens[p.codigo]) cu.itens[p.codigo] = { fornecedor: null, faixas: {}, comissaoPct: null, descontoMaxPct: null, bloqueado: false };
+  cu.baseJSON = JSON.stringify(cu.itens);
+  renderCustos();
+}
+async function loadCustos() {
+  if (cuDirty()) return renderCustos();
+  $('#cuBody').innerHTML = '<tr><td colspan="9" class="muted">Carregando…</td></tr>';
+  const r = await api('/api/admin/comercial?r=custos');
+  if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
+  if (!r.ok) { $('#cuBody').innerHTML = `<tr><td colspan="9" class="err">${esc(r.data.error || 'Erro ao carregar.')}</td></tr>`; return; }
+  cuSet(r.data);
+}
+const cuNum = v => (v === '' || v == null ? null : toNumber(v));
+const moneyIn = v => (v == null || v === '' ? '' : String(v).replace('.', ','));
+function cuFiltro(p) {
+  const q = cu.q.trim().toLowerCase();
+  if (q && ![p.codigo, p.titulo].join(' ').toLowerCase().includes(q)) return false;
+  if (cu.f === 'todos') return true;
+  if (!p.ativo) return false;
+  if (cu.f === 'prejuizo') return p.faixas.some(f => f.prejuizo);
+  if (cu.f === 'baixa') return p.faixas.some(f => f.disponivel && f.comissaoPct === cu.data.params.comissaoMargemBaixaPct);
+  if (cu.f === 'semcusto') return p.faixas.some(f => f.motivo === 'sem_custo');
+  return true;
+}
+function renderCustos() {
+  if (!cu.data) return;
+  const { produtos, fornecedores, params } = cu.data;
+  const ativos = produtos.filter(p => p.ativo);
+  const cont = k => ativos.filter(p => p.faixas.some(k)).length;
+  $('#cuSum').innerHTML = `<span><b>${ativos.length}</b> fórmulas ativas</span>
+    <span class="neg"><b>${cont(f => f.prejuizo)}</b> com prejuízo em alguma faixa</span>
+    <span><b>${cont(f => f.disponivel && f.comissaoPct === params.comissaoMargemBaixaPct)}</b> com comissão de ${pct(params.comissaoMargemBaixaPct)}</span>
+    <span><b>${cont(f => f.motivo === 'sem_custo')}</b> com faixa sem custo</span>
+    ${cuDirty() ? '<span class="pill pill--ended">Alterações não salvas</span>' : ''}`;
+  const rows = produtos.filter(cuFiltro);
+  $('#cuEmpty').hidden = rows.length > 0;
+  $('#cuBody').innerHTML = rows.map(p => {
+    const it = cu.itens[p.codigo];
+    const forn = it.fornecedor || p.fornecedorSugerido;
+    const fsel = Object.entries(fornecedores).map(([k, n]) => `<option value="${k}" ${k === forn ? 'selected' : ''}>${esc(n)}</option>`).join('');
+    const head = `<tr class="cu-prod${p.ativo ? '' : ' is-off'}" data-cod="${esc(p.codigo)}"><td colspan="9"><div class="cu-prod__in">
+      <div class="cu-prod__t"><b>${esc(p.codigo)}</b> ${esc(p.titulo)} ${p.ativo ? '' : '<span class="pill pill--off">inativo</span>'}${p.fornecedorCatalogo ? ` <small class="muted">· catálogo: ${esc(p.fornecedorCatalogo)}</small>` : ''}</div>
+      <label class="mini">Fornecedor <select data-cu="fornecedor">${fsel}</select></label>
+      <label class="mini">Comissão fixa <span class="affix affix--sm"><input data-cu="comissaoPct" inputmode="decimal" placeholder="auto" value="${moneyIn(it.comissaoPct)}"><em>%</em></span></label>
+      <label class="mini">Desconto máx. <span class="affix affix--sm"><input data-cu="descontoMaxPct" inputmode="decimal" placeholder="auto" value="${moneyIn(it.descontoMaxPct)}"><em>%</em></span></label>
+      <label class="mini"><input type="checkbox" data-cu="bloqueado" ${it.bloqueado ? 'checked' : ''}> Esconder do vendedor</label>
+    </div></td></tr>`;
+    const faixas = p.faixas.map(f => {
+      const custo = it.faixas ? it.faixas[f.q] : undefined;
+      const ok = f.disponivel || f.custoBase > 0;
+      const cls = f.prejuizo ? 'is-loss' : (ok && f.comissaoPct === params.comissaoMargemBaixaPct ? 'is-low' : (!ok ? 'is-missing' : ''));
+      return `<tr class="cu-row ${cls}" data-cod="${esc(p.codigo)}" data-q="${f.q}">
+        <td>${fmtInt(f.q)} un.</td><td class="num">${f.preco ? brl(f.preco) : ''}</td>
+        <td class="num"><span class="affix affix--sm affix--pre"><em>R$</em><input data-cu="custo" inputmode="decimal" value="${moneyIn(custo)}" placeholder="sem custo"></span></td>
+        ${ok ? `<td class="num">${brl(f.custoUnit)}</td><td class="num">${pct(f.margemAntesPct)}</td>
+        <td class="num">${pct(f.comissaoPct)} <small class="muted">${brl(f.comissao)}</small></td>
+        <td class="num ${f.liquido < 0 ? 'neg' : ''}">${brl(f.liquido)}</td><td class="num ${f.margemLiquidaPct < 0 ? 'neg' : ''}">${pct(f.margemLiquidaPct)}</td><td class="num">${pct(f.descontoAutoPct)}</td>`
+        : '<td colspan="6" class="muted">Indisponível para o vendedor até ter custo</td>'}</tr>`;
+    }).join('');
+    return head + faixas;
+  }).join('');
+  $('#cuSave').disabled = !cuDirty();
+}
+$('#cuQ').addEventListener('input', e => { cu.q = e.target.value; renderCustos(); });
+$('#cuF').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  cu.f = b.dataset.v; $$('#cuF button').forEach(x => x.classList.toggle('is-active', x === b)); renderCustos();
+});
+$('#cuBody').addEventListener('change', e => {
+  const el = e.target.closest('[data-cu]'); if (!el) return;
+  const tr = el.closest('tr'), cod = tr.dataset.cod, it = cu.itens[cod];
+  const k = el.dataset.cu;
+  if (k === 'custo') { const v = cuNum(el.value); it.faixas = { ...(it.faixas || {}) }; if (v > 0) it.faixas[tr.dataset.q] = v; else delete it.faixas[tr.dataset.q]; }
+  else if (k === 'fornecedor') it.fornecedor = el.value;
+  else if (k === 'bloqueado') it.bloqueado = el.checked;
+  else { const v = cuNum(el.value); it[k] = Number.isFinite(v) ? v : null; }
+  $('#cuSave').disabled = !cuDirty();
+  $('#cuSum .pill') || renderCustosSumOnly();
+});
+function renderCustosSumOnly() { const s = $('#cuSum'); if (cuDirty() && !s.querySelector('.pill')) s.insertAdjacentHTML('beforeend', '<span class="pill pill--ended">Alterações não salvas</span>'); }
+$('#cuSave').addEventListener('click', async () => {
+  const btn = $('#cuSave'); btn.disabled = true; btn.textContent = 'Salvando…';
+  // fornecedor vazio = segue o sugerido; grava o que está na tela
+  const itens = {};
+  for (const p of cu.data.produtos) { const it = cu.itens[p.codigo]; itens[p.codigo] = { ...it, fornecedor: it.fornecedor || p.fornecedorSugerido }; }
+  const r = await api('/api/admin/comercial?r=custos', { method: 'PUT', body: { itens } });
+  btn.textContent = 'Salvar e recalcular';
+  if (!r.ok) { btn.disabled = false; return toast(r.data.error || 'Erro ao salvar.', 'err'); }
+  cuSet(r.data);
+  toast('Custos salvos. Comissões e descontos recalculados.', 'ok');
+});
+$('#cuExport').addEventListener('click', () => {
+  if (!cu.data) return;
+  const linhas = ['codigo;fornecedor;quantidade;custo'];
+  for (const p of cu.data.produtos) { const it = cu.itens[p.codigo]; for (const [q, c] of Object.entries(it.faixas || {})) linhas.push(`${p.codigo};${it.fornecedor || p.fornecedorSugerido};${q};${String(c).replace('.', ',')}`); }
+  const blob = new Blob([linhas.join('\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `capsbr-custos-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+});
+$('#cuImport').addEventListener('click', async () => {
+  if (cuDirty()) return toast('Salve ou recarregue as alterações antes de importar.', 'err');
+  const ok = await modal({
+    title: 'Importar custos (CSV)', ok: 'Importar',
+    html: `<p class="muted">Uma linha por faixa: <code>código;fornecedor;quantidade;custo</code>. Fornecedor: CapsExpress, Alphafitus, Haga7 ou Outro. Custo sem o acréscimo da CapsExpress (o sistema soma). Aceita vírgula decimal.</p>
+      <label class="field"><span>Linhas</span><textarea id="cuCsv" rows="10" placeholder="C-001;CapsExpress;500;10,00"></textarea></label>
+      <label class="chk-inline"><input type="checkbox" id="cuSubst"> Substituir a tabela inteira (sem marcar, só atualiza as linhas enviadas)</label>`,
+  });
+  if (!ok) return;
+  const r = await api('/api/admin/comercial?r=importar', { method: 'POST', body: { csv: $('#cuCsv').value, substituir: $('#cuSubst').checked } });
+  if (!r.ok) return toast(r.data.error || 'Erro ao importar.', 'err');
+  cuSet(r.data);
+  toast(`${r.data.importadas} linhas importadas${r.data.erros.length ? `, ${r.data.erros.length} com erro (linha ${r.data.erros.map(e => e.linha).slice(0, 5).join(', ')})` : ''}.`, r.data.erros.length ? 'err' : 'ok');
+});
+
+/* =========================================================
+   COMERCIAL · parâmetros
+   ========================================================= */
+const par = { data: null };
+const PAR_CAMPOS = ['impostoPct', 'rotuloAbsorvido', 'rotuloAbsorvidoMinQtd', 'margemMinimaPct', 'tetoDescontoPct', 'margemBaixaLimitePct', 'comissaoMargemBaixaPct', 'bonusPp', 'bonusMetaMensal'];
+async function loadParametros() {
+  const r = await api('/api/admin/comercial?r=parametros');
+  if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
+  if (!r.ok) return toast(r.data.error || 'Erro ao carregar parâmetros.', 'err');
+  par.data = r.data; renderParametros();
+}
+function renderParametros() {
+  const { params, fornecedores } = par.data, f = $('#parForm');
+  for (const k of PAR_CAMPOS) f.elements[k].value = moneyIn(params[k]);
+  $('#parForn').innerHTML = Object.entries(fornecedores).map(([k, nome]) => { const c = params.fornecedores[k]; return `<tr data-f="${k}"><td><b>${esc(nome)}</b></td>
+    <td class="num"><span class="affix affix--sm"><input data-pf="acrescimoPct" inputmode="decimal" value="${moneyIn(c.acrescimoPct)}"><em>%</em></span></td>
+    <td class="num"><span class="affix affix--sm"><input data-pf="comissaoPct" inputmode="decimal" value="${moneyIn(c.comissaoPct)}"><em>%</em></span></td>
+    <td><label class="switch-row mini-switch"><input type="checkbox" data-pf="absorveRotulo" ${c.absorveRotulo ? 'checked' : ''}><span class="switch"></span></label></td>
+    <td><label class="switch-row mini-switch"><input type="checkbox" data-pf="descontoPermitido" ${c.descontoPermitido ? 'checked' : ''}><span class="switch"></span></label></td></tr>`; }).join('');
+}
+$('#parForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, params = { fornecedores: {} };
+  for (const k of PAR_CAMPOS) params[k] = toNumber(f.elements[k].value);
+  for (const tr of $$('#parForn tr')) {
+    const c = {};
+    for (const el of $$('[data-pf]', tr)) c[el.dataset.pf] = el.type === 'checkbox' ? el.checked : toNumber(el.value);
+    params.fornecedores[tr.dataset.f] = c;
+  }
+  const btn = $('#parSave'); btn.disabled = true;
+  const r = await api('/api/admin/comercial?r=parametros', { method: 'PUT', body: { params } });
+  btn.disabled = false;
+  if (!r.ok) return toast(r.data.error || 'Erro ao salvar.', 'err');
+  par.data = r.data; renderParametros();
+  cu.data = null; cu.baseJSON = ''; // força recálculo da aba de custos
+  toast('Parâmetros salvos. Valores fora da faixa voltaram ao padrão.', 'ok');
+});

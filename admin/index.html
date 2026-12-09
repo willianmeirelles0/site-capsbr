@@ -40,6 +40,10 @@
       <button data-view="contato"><i>☏</i>Contato e avisos</button>
       <button data-view="catalogo"><i>❐</i>Catálogo</button>
       <button data-view="propostas"><i>🔗</i>Propostas</button>
+      <span class="side__group">Comercial</span>
+      <button data-view="aprovacoes"><i>✓</i>Aprovações <b class="count" id="aprovCount" hidden></b></button>
+      <button data-view="custos"><i>$</i>Custos e comissões</button>
+      <button data-view="parametros"><i>⚙</i>Parâmetros</button>
       <button data-view="historico"><i>↺</i>Histórico</button>
       <button data-view="backup"><i>⇅</i>Backup</button>
       <button data-view="equipe"><i>☺</i>Equipe</button>
@@ -71,11 +75,19 @@
         <div class="seg" id="fTipo" role="tablist">
           <button class="is-active" data-v="">Todos</button><button data-v="Cápsulas">Cápsulas</button><button data-v="Líquidos">Líquidos</button><button data-v="Gomas e Pastilhas">Gomas e Pastilhas</button><button data-v="Solúveis">Solúveis</button>
         </div>
+        <select id="fForn" class="sel-sm" aria-label="Filtrar por fornecedor"><option value="">Todos os fornecedores</option></select>
         <button class="btn btn--primary" id="newBtn">+ Novo produto</button>
+      </div>
+      <div class="bulkbar" id="bulkBar" hidden>
+        <b id="bulkCount">0 selecionados</b>
+        <button class="btn btn--sm btn--ghost" id="bulkAll">Selecionar os visíveis</button>
+        <button class="btn btn--sm btn--ghost" id="bulkNone">Limpar seleção</button>
+        <span class="bulkbar__sp"></span>
+        <button class="btn btn--sm btn--primary" id="bulkEdit">Editar preços em massa</button>
       </div>
       <div class="table-wrap">
         <table class="table" id="pTable">
-          <thead><tr><th class="c-ord">Ordem</th><th>Produto</th><th>Tipo · Categoria</th><th class="num">A partir de</th><th class="num">Selo</th><th>Destaque</th><th class="c-hot">Ativo</th><th class="c-act"></th></tr></thead>
+          <thead><tr><th class="c-sel"><input type="checkbox" id="selAll" title="Selecionar os visíveis" aria-label="Selecionar os visíveis"></th><th class="c-ord">Ordem</th><th>Produto</th><th>Tipo · Categoria</th><th class="num">A partir de</th><th class="num">Selo</th><th>Destaque</th><th class="c-hot">Ativo</th><th class="c-act"></th></tr></thead>
           <tbody></tbody>
         </table>
         <p class="empty" id="pEmpty" hidden>Nenhum produto encontrado.</p>
@@ -144,12 +156,77 @@
     <section class="view" data-view="propostas" hidden>
       <div class="card">
         <div class="card__head">
-          <div><h3>Propostas</h3><p class="muted">Link fixo com uma seleção de fórmulas para um cliente. Editar uma proposta e salvar atualiza o mesmo link — não precisa mandar um novo. A seleção usa os produtos já publicados no catálogo.</p></div>
+          <div><h3>Propostas</h3><p class="muted">Link fixo com uma seleção de fórmulas para um cliente. Editar uma proposta e salvar atualiza o mesmo link, sem precisar mandar um novo. A seleção usa os produtos já publicados no catálogo.</p></div>
           <button type="button" class="btn btn--primary" id="propNewBtn">+ Nova proposta</button>
         </div>
         <div class="table-wrap"><table class="table"><thead><tr><th>Cliente</th><th class="num">Fórmulas</th><th>Preços</th><th>Atualizada em</th><th class="c-act"></th></tr></thead><tbody id="propBody"></tbody></table></div>
         <p class="empty" id="propEmpty" hidden>Nenhuma proposta criada ainda.</p>
       </div>
+    </section>
+
+    <!-- APROVAÇÕES -->
+    <section class="view" data-view="aprovacoes" hidden>
+      <div class="card">
+        <div class="card__head">
+          <div><h3>Pedidos de desconto</h3><p class="muted">Quando o vendedor dá um desconto acima do automático, a proposta fica parada aqui e o link não abre para o cliente até você aprovar. Aqui você vê o custo, a comissão e o líquido da CapsBR de cada linha antes de decidir.</p></div>
+          <button class="btn btn--ghost" id="aprovReload">Atualizar</button>
+        </div>
+        <div id="aprovPend"></div>
+        <p class="empty" id="aprovEmpty" hidden>Nenhum pedido aguardando.</p>
+      </div>
+      <div class="card">
+        <h3>Decididos recentemente</h3>
+        <div class="table-wrap"><table class="table"><thead><tr><th>Cliente</th><th>Vendedor</th><th>Decisão</th><th>Observação</th><th>Em</th></tr></thead><tbody id="aprovHist"></tbody></table></div>
+      </div>
+    </section>
+
+    <!-- CUSTOS E COMISSÕES -->
+    <section class="view" data-view="custos" hidden>
+      <div class="card">
+        <div class="card__head">
+          <div><h3>Custos e comissões</h3><p class="muted">Tabela privada: só o Admin vê. O vendedor vê apenas preço, comissão e desconto permitido. O preço vem do catálogo publicado. Faixa sem custo fica indisponível para o vendedor. Depois de mudar custos, clique em "Salvar e recalcular".</p></div>
+          <div class="acts">
+            <button class="btn btn--ghost" id="cuImport">Importar CSV</button>
+            <button class="btn btn--ghost" id="cuExport">Baixar CSV</button>
+            <button class="btn btn--primary" id="cuSave" disabled>Salvar e recalcular</button>
+          </div>
+        </div>
+        <div class="toolbar">
+          <div class="search"><input type="search" id="cuQ" placeholder="Buscar por nome ou código" aria-label="Buscar"></div>
+          <div class="seg" id="cuF" role="tablist">
+            <button class="is-active" data-v="ativos">Ativos</button><button data-v="prejuizo">Prejuízo</button><button data-v="baixa">Comissão 2%</button><button data-v="semcusto">Sem custo</button><button data-v="todos">Todos</button>
+          </div>
+        </div>
+        <div class="cu-sum" id="cuSum"></div>
+        <div class="table-wrap"><table class="table cu-table"><thead><tr><th>Qtd</th><th class="num">Preço catálogo</th><th class="num">Custo</th><th class="num">Custo usado</th><th class="num">Margem antes</th><th class="num">Comissão</th><th class="num">Líquido CapsBR</th><th class="num">Margem líq.</th><th class="num">Desc. auto</th></tr></thead><tbody id="cuBody"></tbody></table></div>
+        <p class="empty" id="cuEmpty" hidden>Nada com esse filtro.</p>
+      </div>
+    </section>
+
+    <!-- PARÂMETROS -->
+    <section class="view" data-view="parametros" hidden>
+      <form class="card" id="parForm">
+        <div class="card__head">
+          <div><h3>Parâmetros comerciais</h3><p class="muted">Valem para o cálculo de comissão e de desconto da área do vendedor. Mudanças valem para os cálculos novos; propostas já liberadas não mudam.</p></div>
+          <button class="btn btn--primary" type="submit" id="parSave">Salvar parâmetros</button>
+        </div>
+        <div class="grid3">
+          <label class="field"><span>Imposto sobre a venda</span><div class="affix"><input type="text" inputmode="decimal" name="impostoPct"><em>%</em></div></label>
+          <label class="field"><span>Design de rótulo absorvido pela CapsBR</span><div class="affix affix--pre"><em>R$</em><input type="text" inputmode="decimal" name="rotuloAbsorvido"></div><small class="help">Por fórmula do pedido, nos fornecedores marcados abaixo.</small></label>
+          <label class="field"><span>A partir de</span><div class="affix"><input type="text" inputmode="numeric" name="rotuloAbsorvidoMinQtd"><em>un.</em></div></label>
+          <label class="field"><span>Margem líquida mínima para desconto</span><div class="affix"><input type="text" inputmode="decimal" name="margemMinimaPct"><em>%</em></div></label>
+          <label class="field"><span>Teto do desconto automático</span><div class="affix"><input type="text" inputmode="decimal" name="tetoDescontoPct"><em>%</em></div></label>
+          <span></span>
+          <label class="field"><span>Comissão cai quando a margem antes da comissão fica abaixo de</span><div class="affix"><input type="text" inputmode="decimal" name="margemBaixaLimitePct"><em>%</em></div></label>
+          <label class="field"><span>Comissão nesse caso</span><div class="affix"><input type="text" inputmode="decimal" name="comissaoMargemBaixaPct"><em>%</em></div></label>
+          <span></span>
+          <label class="field"><span>Bônus de comissão</span><div class="affix"><input type="text" inputmode="decimal" name="bonusPp"><em>p.p.</em></div><small class="help">Somado à taxa quando o vendedor passa da meta no mês do faturamento (entra na próxima entrega).</small></label>
+          <label class="field"><span>Meta mensal para o bônus</span><div class="affix affix--pre"><em>R$</em><input type="text" inputmode="decimal" name="bonusMetaMensal"></div></label>
+        </div>
+        <h3 class="mt">Por fornecedor</h3>
+        <div class="table-wrap"><table class="table"><thead><tr><th>Fornecedor</th><th class="num">Acréscimo sobre o custo</th><th class="num">Comissão</th><th>Absorve o design do rótulo</th><th>Vendedor pode dar desconto</th></tr></thead><tbody id="parForn"></tbody></table></div>
+        <p class="hint">Cada produto também pode ter comissão fixa, desconto máximo próprio ou ser bloqueado para o vendedor, na aba Custos e comissões.</p>
+      </form>
     </section>
 
     <!-- EQUIPE -->
@@ -264,7 +341,7 @@
 
       <div class="dsec">
         <div class="dsec__head"><h4>Preços por quantidade</h4><button type="button" class="btn btn--sm btn--ghost" id="addVol">+ Faixa</button></div>
-        <p class="help">O site mostra as faixas de até 1.000 unidades como botões (300, 500, 1.000) e "Personalizado" acima disso. A maior faixa define o "a partir de" do card. Deixe "Preço na campanha" em branco se esta faixa não estiver em promoção — o site usa o preço normal.</p>
+        <p class="help">O site mostra as faixas de até 1.000 unidades como botões (300, 500, 1.000) e "Personalizado" acima disso. A maior faixa define o "a partir de" do card. Deixe "Preço na campanha" em branco se esta faixa não estiver em promoção: o site usa o preço normal.</p>
         <table class="vtable"><thead><tr><th>Quantidade</th><th>Preço normal</th><th>Preço na campanha <em class="opt">opcional</em></th><th class="num">Desconto</th><th></th></tr></thead><tbody id="volBody"></tbody></table>
         <small class="err" data-perr="volumes"></small>
         <div class="grid2 mt">
