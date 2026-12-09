@@ -312,3 +312,4 @@ input:focus,select:focus,textarea:focus{border-color:var(--teal);box-shadow:0 0 
 @media (max-width:900px){.grid3{grid-template-columns:1fr}}
 .cu-table td,.cu-table th,.aprov .table td{white-space:nowrap}
 .cu-table td.cu-prod,.cu-prod td{white-space:normal}
+.cu-file{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:4px 0 12px}

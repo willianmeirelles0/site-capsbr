@@ -1419,14 +1419,100 @@ $('#cuExport').addEventListener('click', () => {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `capsbr-custos-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 });
+/* ---------- leitura de planilha no navegador (sem bibliotecas) ---------- */
+const isZip = buf => buf.byteLength > 4 && new DataView(buf).getUint32(0, true) === 0x04034b50;
+function textoDoArquivo(buf) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^\uFEFF/, ''); }
+  catch { return new TextDecoder('windows-1252').decode(buf); }
+}
+function linhasDoCsv(txt) {
+  const primeira = txt.split(/\r?\n/).find(l => l.trim()) || '';
+  const conta = ch => primeira.split(ch).length;
+  const sep = conta(';') > 1 ? ';' : conta('\t') > 1 ? '\t' : ',';
+  const out = []; let row = [], cel = '', q = false;
+  for (let i = 0; i < txt.length; i++) {
+    const ch = txt[i];
+    if (q) { if (ch === '"') { if (txt[i + 1] === '"') { cel += '"'; i++; } else q = false; } else cel += ch; continue; }
+    if (ch === '"') q = true;
+    else if (ch === sep) { row.push(cel); cel = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && txt[i + 1] === '\n') i++; row.push(cel); out.push(row); row = []; cel = ''; }
+    else cel += ch;
+  }
+  if (cel || row.length) { row.push(cel); out.push(row); }
+  return out;
+}
+async function linhasDoXlsx(buf) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf);
+  let fim = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 66000); i--) if (dv.getUint32(i, true) === 0x06054b50) { fim = i; break; }
+  if (fim < 0) throw new Error('zip');
+  const arqs = {}; let p = dv.getUint32(fim + 16, true);
+  for (let k = dv.getUint16(fim + 10, true); k > 0; k--) {
+    const nl = dv.getUint16(p + 28, true);
+    arqs[new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nl))] = { metodo: dv.getUint16(p + 10, true), tam: dv.getUint32(p + 20, true), off: dv.getUint32(p + 42, true) };
+    p += 46 + nl + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true);
+  }
+  const ler = async nome => {
+    const f = arqs[nome]; if (!f) return null;
+    const ini = f.off + 30 + dv.getUint16(f.off + 26, true) + dv.getUint16(f.off + 28, true);
+    const dados = u8.subarray(ini, ini + f.tam);
+    if (f.metodo === 0) return new TextDecoder().decode(dados);
+    return new Response(new Blob([dados]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  };
+  const xml = t => new DOMParser().parseFromString(t, 'application/xml');
+  // primeira aba, na ordem do arquivo
+  let alvo = 'xl/worksheets/sheet1.xml';
+  const wb = await ler('xl/workbook.xml'), rels = await ler('xl/_rels/workbook.xml.rels');
+  if (wb && rels) {
+    const sh = xml(wb).getElementsByTagName('sheet')[0];
+    const rid = sh && (sh.getAttribute('r:id') || [...sh.attributes].find(a => a.name.endsWith(':id'))?.value);
+    const rel = [...xml(rels).getElementsByTagName('Relationship')].find(r => r.getAttribute('Id') === rid);
+    if (rel) { const t = rel.getAttribute('Target').replace(/^\//, ''); alvo = t.startsWith('xl/') ? t : 'xl/' + t; }
+  }
+  const ssTxt = await ler('xl/sharedStrings.xml');
+  const ss = ssTxt ? [...xml(ssTxt).getElementsByTagName('si')].map(si => [...si.getElementsByTagName('t')].map(t => t.textContent).join('')) : [];
+  const sheet = await ler(alvo); if (!sheet) throw new Error('aba');
+  const col = ref => { let n = 0; for (const ch of ref.replace(/\d+/g, '')) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+  return [...xml(sheet).getElementsByTagName('row')].map(r => {
+    const linha = [];
+    [...r.getElementsByTagName('c')].forEach((c, i) => {
+      const t = c.getAttribute('t'), v = c.getElementsByTagName('v')[0], idx = c.getAttribute('r') ? col(c.getAttribute('r')) : i;
+      let val = '';
+      if (t === 's') val = v ? ss[Number(v.textContent)] || '' : '';
+      else if (t === 'inlineStr') val = [...c.getElementsByTagName('t')].map(x => x.textContent).join('');
+      else if (v) val = t === 'str' || t === 'b' || t === 'e' ? v.textContent : String(Math.round(Number(v.textContent) * 10000) / 10000).replace('.', ',');
+      linha[idx] = val;
+    });
+    return Array.from(linha, x => x ?? '');
+  });
+}
 $('#cuImport').addEventListener('click', async () => {
   if (cuDirty()) return toast('Salve ou recarregue as alterações antes de importar.', 'err');
-  const ok = await modal({
-    title: 'Importar custos (CSV)', ok: 'Importar',
-    html: `<p class="muted">Uma linha por faixa: <code>código;fornecedor;quantidade;custo</code>. Fornecedor: CapsExpress, Alphafitus, Haga7 ou Outro. Custo sem o acréscimo da CapsExpress (o sistema soma). Aceita vírgula decimal.</p>
+  const pend = modal({
+    title: 'Importar custos', ok: 'Importar',
+    html: `<p class="muted">Anexe a planilha ou cole as linhas. Colunas, nesta ordem: <b>código, fornecedor, quantidade, custo</b> (uma linha por faixa). Fornecedor: CapsExpress, Alphafitus, Haga7 ou Outro. Custo sem o acréscimo da CapsExpress (o sistema soma).</p>
+      <div class="cu-file"><label class="btn btn--ghost btn--sm">Anexar planilha (.xlsx ou .csv)<input type="file" id="cuFile" accept=".xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden></label><small class="muted" id="cuFileInfo">Dica: o botão "Baixar CSV" gera a planilha no formato certo para você editar.</small></div>
       <label class="field"><span>Linhas</span><textarea id="cuCsv" rows="10" placeholder="C-001;CapsExpress;500;10,00"></textarea></label>
       <label class="chk-inline"><input type="checkbox" id="cuSubst"> Substituir a tabela inteira (sem marcar, só atualiza as linhas enviadas)</label>`,
   });
+  $('#cuFile').addEventListener('change', async e => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    const info = $('#cuFileInfo');
+    if (file.size > 5_000_000) { info.textContent = 'Arquivo grande demais (máximo 5 MB).'; return; }
+    info.textContent = 'Lendo…';
+    try {
+      const buf = await file.arrayBuffer();
+      const linhas = /\.xlsx$/i.test(file.name) || isZip(buf) ? await linhasDoXlsx(buf) : linhasDoCsv(textoDoArquivo(buf));
+      const uteis = linhas.filter(l => l.some(c => String(c).trim()));
+      const dados = uteis.filter(l => !/^c[oó]digo/i.test(String(l[0] || '').trim())).length;
+      $('#cuCsv').value = uteis.map(l => l.slice(0, 4).map(c => String(c).replace(/;/g, ' ').trim()).join(';')).join('\n');
+      info.textContent = `${file.name}: ${dados} linha${dados === 1 ? '' : 's'} de custo encontrada${dados === 1 ? '' : 's'}. Confira abaixo e clique em Importar.`;
+    } catch (err) {
+      info.textContent = 'Não consegui ler esse arquivo. Salve como .xlsx ou .csv e tente de novo.';
+    }
+  });
+  const ok = await pend;
   if (!ok) return;
   const r = await api('/api/admin/comercial?r=importar', { method: 'POST', body: { csv: $('#cuCsv').value, substituir: $('#cuSubst').checked } });
   if (!r.ok) return toast(r.data.error || 'Erro ao importar.', 'err');
