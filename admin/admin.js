@@ -1355,6 +1355,11 @@ function renderCustos() {
     <span><b>${cont(f => f.motivo === 'sem_custo')}</b> com faixa sem custo</span>
     ${cuDirty() ? '<span class="pill pill--ended">Alterações não salvas</span>' : ''}`;
   const rows = produtos.filter(cuFiltro);
+  const ligada = !!(cu.data.planilha && cu.data.planilha.ligada);
+  const trava = ligada ? 'disabled title="Vem da planilha do Google"' : '';
+  $('#cuImport').disabled = ligada;
+  $('#cuImport').title = ligada ? 'Com a planilha do Google ligada, os custos vêm dela.' : '';
+  renderPlanilha();
   $('#cuEmpty').hidden = rows.length > 0;
   $('#cuBody').innerHTML = rows.map(p => {
     const it = cu.itens[p.codigo];
@@ -1362,7 +1367,7 @@ function renderCustos() {
     const fsel = Object.entries(fornecedores).map(([k, n]) => `<option value="${k}" ${k === forn ? 'selected' : ''}>${esc(n)}</option>`).join('');
     const head = `<tr class="cu-prod${p.ativo ? '' : ' is-off'}" data-cod="${esc(p.codigo)}"><td colspan="9"><div class="cu-prod__in">
       <div class="cu-prod__t"><b>${esc(p.codigo)}</b> ${esc(p.titulo)} ${p.ativo ? '' : '<span class="pill pill--off">inativo</span>'}${p.fornecedorCatalogo ? ` <small class="muted">· catálogo: ${esc(p.fornecedorCatalogo)}</small>` : ''}</div>
-      <label class="mini">Fornecedor <select data-cu="fornecedor">${fsel}</select></label>
+      <label class="mini">Fornecedor <select data-cu="fornecedor" ${trava}>${fsel}</select></label>
       <label class="mini">Comissão fixa <span class="affix affix--sm"><input data-cu="comissaoPct" inputmode="decimal" placeholder="auto" value="${moneyIn(it.comissaoPct)}"><em>%</em></span></label>
       <label class="mini">Desconto máx. <span class="affix affix--sm"><input data-cu="descontoMaxPct" inputmode="decimal" placeholder="auto" value="${moneyIn(it.descontoMaxPct)}"><em>%</em></span></label>
       <label class="mini"><input type="checkbox" data-cu="bloqueado" ${it.bloqueado ? 'checked' : ''}> Esconder do vendedor</label>
@@ -1373,7 +1378,7 @@ function renderCustos() {
       const cls = f.prejuizo ? 'is-loss' : (ok && f.comissaoPct === params.comissaoMargemBaixaPct ? 'is-low' : (!ok ? 'is-missing' : ''));
       return `<tr class="cu-row ${cls}" data-cod="${esc(p.codigo)}" data-q="${f.q}">
         <td>${fmtInt(f.q)} un.</td><td class="num">${f.preco ? brl(f.preco) : ''}</td>
-        <td class="num"><span class="affix affix--sm affix--pre"><em>R$</em><input data-cu="custo" inputmode="decimal" value="${moneyIn(custo)}" placeholder="sem custo"></span></td>
+        <td class="num"><span class="affix affix--sm affix--pre"><em>R$</em><input data-cu="custo" inputmode="decimal" value="${moneyIn(custo)}" placeholder="sem custo" ${trava}></span></td>
         ${ok ? `<td class="num">${brl(f.custoUnit)}</td><td class="num">${pct(f.margemAntesPct)}</td>
         <td class="num">${pct(f.comissaoPct)} <small class="muted">${brl(f.comissao)}</small></td>
         <td class="num ${f.liquido < 0 ? 'neg' : ''}">${brl(f.liquido)}</td><td class="num ${f.margemLiquidaPct < 0 ? 'neg' : ''}">${pct(f.margemLiquidaPct)}</td><td class="num">${pct(f.descontoAutoPct)}</td>`
@@ -1382,6 +1387,91 @@ function renderCustos() {
     return head + faixas;
   }).join('');
   $('#cuSave').disabled = !cuDirty();
+}
+/* ---------- planilha do Google ---------- */
+const fmtDH = iso => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const resumoTxt = r => `${r.alteradas} faixa${r.alteradas === 1 ? '' : 's'} alterada${r.alteradas === 1 ? '' : 's'}, ${r.novas} nova${r.novas === 1 ? '' : 's'}, ${r.removidas} removida${r.removidas === 1 ? '' : 's'}`;
+function renderPlanilha() {
+  const pl = cu.data && cu.data.planilha; if (!pl) return;
+  const u = pl.ultima;
+  const ultima = !u ? (pl.ligada ? '<p class="muted">Ainda não sincronizada.</p>' : '')
+    : u.resultado === 'ok' ? `<p class="muted">Última sincronização: <b>${esc(fmtDH(u.em))}</b> (${u.origem === 'automatica' ? 'automática' : 'manual'}). ${u.resumo ? esc(resumoTxt(u.resumo)) + '.' : ''}</p>`
+    : `<div class="banner banner--${u.resultado === 'bloqueada' ? 'warn' : 'error'}">Sincronização ${u.origem === 'automatica' ? 'automática' : 'manual'} de ${esc(fmtDH(u.em))}: ${esc(u.erro || 'erro')}</div>`;
+  $('#plBody').innerHTML = `
+    ${pl.googleConfigurado
+      ? `<p class="pl-mail">Compartilhe a planilha com este e-mail, como <b>Leitor</b>: <code id="plMail">${esc(pl.email)}</code> <button class="btn btn--ghost btn--sm" type="button" id="plCopy">Copiar</button></p>`
+      : '<div class="banner banner--warn">Falta a chave da conta de serviço do Google. Cadastre <code>GOOGLE_SERVICE_ACCOUNT_JSON</code> nas variáveis de ambiente da Vercel e faça um novo deploy.</div>'}
+    <div class="pl-form">
+      <label class="field"><span>Link da planilha</span><input type="text" id="plUrl" placeholder="https://docs.google.com/spreadsheets/d/…" value="${esc(pl.url || '')}" maxlength="500"></label>
+      <label class="chk-inline"><input type="checkbox" id="plAuto" ${pl.auto ? 'checked' : ''}> Sincronizar sozinho todo dia, por volta das 6h</label>
+      <div class="acts">
+        <button class="btn btn--primary" type="button" id="plSalvar">${pl.ligada ? 'Salvar' : 'Ligar planilha'}</button>
+        ${pl.ligada ? '<button class="btn btn--primary" type="button" id="plSync">Sincronizar agora</button><button class="btn btn--ghost" type="button" id="plOff">Desligar</button>' : ''}
+      </div>
+    </div>
+    ${ultima}`;
+}
+$('#plBody').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'plCopy') { navigator.clipboard.writeText($('#plMail').textContent).then(() => toast('E-mail copiado.', 'ok'), () => toast('Não consegui copiar.', 'err')); return; }
+  if (b.id === 'plSalvar' || b.id === 'plOff') {
+    if (cuDirty()) return toast('Salve ou descarte as alterações de custo antes.', 'err');
+    const off = b.id === 'plOff';
+    if (off && !await modal({ title: 'Desligar a planilha?', html: '<p>Os custos atuais ficam como estão e voltam a ser editáveis aqui. A sincronização automática para.</p>', ok: 'Desligar' })) return;
+    const url = off ? '' : $('#plUrl').value.trim();
+    if (!off && !url) return toast('Cole o link da planilha.', 'err');
+    b.disabled = true;
+    const r = await api('/api/admin/comercial?r=planilha', { method: 'PUT', body: { url, auto: $('#plAuto').checked } });
+    b.disabled = false;
+    if (!r.ok) return toast(r.data.error || 'Erro ao salvar.', 'err');
+    cu.data.planilha = r.data; renderCustos();
+    if (off) return toast('Planilha desligada.', 'ok');
+    toast('Planilha ligada. Lendo…', 'ok');
+    return sincronizarPlanilha();
+  }
+  if (b.id === 'plSync') sincronizarPlanilha();
+});
+$('#plBody').addEventListener('change', async e => {
+  if (e.target.id !== 'plAuto' || !cu.data.planilha.ligada) return;
+  const r = await api('/api/admin/comercial?r=planilha', { method: 'PUT', body: { url: cu.data.planilha.url, auto: e.target.checked } });
+  if (!r.ok) return toast(r.data.error || 'Erro ao salvar.', 'err');
+  cu.data.planilha = r.data; toast(r.data.auto ? 'Sincronização automática ligada.' : 'Sincronização automática desligada.', 'ok');
+});
+async function sincronizarPlanilha() {
+  if (cuDirty()) return toast('Salve ou descarte as alterações de custo antes.', 'err');
+  const btn = $('#plSync'); if (btn) { btn.disabled = true; btn.textContent = 'Lendo a planilha…'; }
+  const r = await api('/api/admin/comercial?r=sincronizar', { method: 'POST', body: { aplicar: false } });
+  if (btn) { btn.disabled = false; btn.textContent = 'Sincronizar agora'; }
+  if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
+  if (!r.ok) { await loadPlanilhaInfo(); return toast(r.data.error || 'Erro ao ler a planilha.', 'err'); }
+  const d = r.data, rs = d.resumo, nomeF = k => (cu.data.fornecedores[k] || k);
+  const val = v => (v == null ? '<span class="muted">sem custo</span>' : brl(v));
+  const linhas = d.mudancas.map(m => m.fornecedor
+    ? `<tr><td><b>${esc(m.codigo)}</b></td><td>fornecedor</td><td class="num">${esc(nomeF(m.fornecedor.antes))}</td><td class="num"><b>${esc(nomeF(m.fornecedor.depois))}</b></td></tr>`
+    : `<tr><td><b>${esc(m.codigo)}</b></td><td>${fmtInt(m.quantidade)} un.</td><td class="num">${val(m.antes)}</td><td class="num"><b>${val(m.depois)}</b></td></tr>`).join('');
+  const nada = !d.mudancas.length;
+  const ok = await modal({
+    title: nada ? 'Nada mudou' : 'Aplicar custos da planilha?', ok: nada ? 'Ok' : 'Aplicar', cancel: nada ? null : 'Cancelar',
+    html: `<p class="muted">${esc(d.titulo)} · aba ${esc(d.aba)} · ${rs.linhas} linha${rs.linhas === 1 ? '' : 's'} válida${rs.linhas === 1 ? '' : 's'}</p>
+      ${nada ? '<p>Os custos do painel já estão iguais aos da planilha.</p>' : `<p><b>${esc(resumoTxt(rs))}</b>${rs.fornecedores ? `, ${rs.fornecedores} troca${rs.fornecedores > 1 ? 's' : ''} de fornecedor` : ''}.</p>
+      <div class="table-wrap pl-diff"><table class="table"><thead><tr><th>Código</th><th>Faixa</th><th class="num">Antes</th><th class="num">Depois</th></tr></thead><tbody>${linhas}</tbody></table></div>
+      ${d.mudancas.length >= 300 ? '<p class="muted">Mostrando as primeiras 300 mudanças.</p>' : ''}`}
+      ${d.totalErros ? `<div class="banner banner--warn">${d.totalErros} linha${d.totalErros > 1 ? 's' : ''} da planilha ${d.totalErros > 1 ? 'foram ignoradas' : 'foi ignorada'}: ${d.erros.slice(0, 5).map(x => `linha ${x.linha} (${esc(x.erro)})`).join('; ')}${d.totalErros > 5 ? '…' : ''}</div>` : ''}
+      ${rs.removidas ? '<p class="muted">Faixa removida fica indisponível para o vendedor até ter custo de novo.</p>' : ''}`,
+  });
+  if (nada) { await aplicarPlanilha(true); return; }
+  if (!ok) return;
+  await aplicarPlanilha(false);
+}
+async function aplicarPlanilha(silencioso) {
+  const r = await api('/api/admin/comercial?r=sincronizar', { method: 'POST', body: { aplicar: true } });
+  if (!r.ok) { await loadPlanilhaInfo(); return toast(r.data.error || 'Erro ao sincronizar.', 'err'); }
+  if (r.data.produtos) cuSet(r.data);
+  if (!silencioso) toast(`Custos atualizados: ${resumoTxt(r.data.resumo)}.`, 'ok');
+}
+async function loadPlanilhaInfo() {
+  const r = await api('/api/admin/comercial?r=planilha');
+  if (r.ok && cu.data) { cu.data.planilha = r.data; renderPlanilha(); }
 }
 $('#cuQ').addEventListener('input', e => { cu.q = e.target.value; renderCustos(); });
 $('#cuF').addEventListener('click', e => {

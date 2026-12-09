@@ -5,7 +5,12 @@
    GET  ?r=parametros                 → parâmetros comerciais
    PUT  ?r=parametros   { ... }       → grava os parâmetros
    GET  ?r=aprovacoes                 → propostas do vendedor com pedido de desconto (e as decididas recentes)
-   POST ?r=aprovacoes&id=..  { acao: 'aprovar'|'recusar', nota } → decide */
+   POST ?r=aprovacoes&id=..  { acao: 'aprovar'|'recusar', nota } → decide
+   GET  ?r=planilha                   → planilha do Google ligada, e-mail da conta de serviço, última sincronização
+   PUT  ?r=planilha     { url, auto } → liga, troca ou desliga (url vazia) a planilha
+   POST ?r=sincronizar  { aplicar }   → lê a planilha; sem aplicar só mostra as mudanças
+   GET  ?r=cron                       → sincronização automática diária (Vercel Cron, com CRON_SECRET) */
+import crypto from 'node:crypto';
 import { guarded, json } from '../_lib/auth.js';
 import { getCatalog } from '../_lib/catalog.js';
 import { getProposta, saveProposta, listPropostas } from '../_lib/store.js';
@@ -15,6 +20,10 @@ import {
   analisarProduto, fornecedorPadrao, calcularPedido, round2,
 } from '../_lib/comercial.js';
 import { isDoVendedor, decidirAprovacao, statusProposta } from '../_lib/propvendedor.js';
+import {
+  parseCsv, getPlanilhaCfg, configurarPlanilha, planilhaLigada, googleConfigurado, emailContaServico,
+  sincronizar, ErroPlanilha,
+} from '../_lib/planilha.js';
 
 const r2 = n => (typeof n === 'number' && Number.isFinite(n) ? round2(n) : n);
 const roundFaixa = f => Object.fromEntries(Object.entries(f).map(([k, v]) => [k, r2(v)]));
@@ -34,31 +43,34 @@ async function painelCustos() {
       faixas: a.faixas.map(roundFaixa),
     };
   });
-  return { params, custos, produtos, fornecedores: FORNECEDORES };
+  return { params, custos, produtos, fornecedores: FORNECEDORES, planilha: await infoPlanilha() };
 }
 
-/* CSV: codigo;fornecedor;quantidade;custo  (aceita ; , ou tab; decimal com vírgula) */
-function parseCsv(text) {
-  const linhas = String(text || '').split(/\r?\n/).slice(0, 5000);
-  const ok = [], erros = [];
-  const forn = s => { const k = String(s || '').trim().toLowerCase().replace(/\s+/g, ''); return Object.keys(FORNECEDORES).find(f => f === k || FORNECEDORES[f].toLowerCase().replace(/\s+/g, '') === k) || (k === '' ? null : undefined); };
-  linhas.forEach((raw, i) => {
-    const t = raw.trim();
-    if (!t || /^c[oó]digo/i.test(t) || t.startsWith('#')) return;
-    const sep = t.includes(';') ? ';' : t.includes('\t') ? '\t' : ',';
-    const cols = t.split(sep).map(s => s.trim());
-    if (cols.length < 4) { erros.push({ linha: i + 1, erro: 'Esperado: código; fornecedor; quantidade; custo' }); return; }
-    const [codigo, f, q, c] = cols;
-    const fornecedor = forn(f);
-    const quantidade = Math.round(Number(String(q).replace(/\./g, '')));
-    const custo = Number(String(c).replace(/[R$\s]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
-    if (!/^[A-Z]{1,3}-\d{1,4}$/i.test(codigo)) erros.push({ linha: i + 1, erro: `Código inválido: ${codigo}` });
-    else if (fornecedor === undefined) erros.push({ linha: i + 1, erro: `Fornecedor desconhecido: ${f}` });
-    else if (!(quantidade > 0)) erros.push({ linha: i + 1, erro: `Quantidade inválida: ${q}` });
-    else if (!(custo > 0)) erros.push({ linha: i + 1, erro: `Custo inválido: ${c}` });
-    else ok.push({ codigo: codigo.toUpperCase(), fornecedor, quantidade, custo });
-  });
-  return { ok, erros };
+async function infoPlanilha() {
+  const cfg = await getPlanilhaCfg();
+  return { ligada: planilhaLigada(cfg), url: cfg.url, auto: cfg.auto, ultima: cfg.ultima, googleConfigurado: googleConfigurado(), email: emailContaServico() };
+}
+const TRAVADA = 'Os custos vêm da planilha do Google. Altere na planilha e sincronize, ou desligue a planilha para editar aqui.';
+const erroPlanilha = err => { if (err instanceof ErroPlanilha) return json({ error: err.message }, 422); throw err; };
+
+/* Vercel Cron: GET com "Authorization: Bearer <CRON_SECRET>" */
+const hash = s => crypto.createHash('sha256').update(String(s)).digest();
+async function cron(req) {
+  const segredo = process.env.CRON_SECRET || '';
+  if (segredo.length < 16) return json({ error: 'CRON_SECRET não configurado.' }, 503);
+  if (!crypto.timingSafeEqual(hash(req.headers.get('authorization') || ''), hash(`Bearer ${segredo}`))) return json({ error: 'Não autorizado.' }, 401);
+  const cfg = await getPlanilhaCfg();
+  if (!planilhaLigada(cfg) || !cfg.auto) return json({ ok: true, feito: 'nada: planilha desligada ou sem sincronização automática' });
+  try {
+    const r = await sincronizar({ aplicar: true, origem: 'automatica' });
+    await audit({ ator: { tipo: 'sistema', id: 'cron', nome: 'Sincronização automática' }, acao: 'custos.sincronizar', resultado: r.aplicado ? 'ok' : 'bloqueada',
+      alvo: `${r.resumo.alteradas} alteradas, ${r.resumo.novas} novas, ${r.resumo.removidas} removidas`, detalhe: r.bloqueada || '' });
+    return json({ ok: true, aplicado: r.aplicado, resumo: r.resumo });
+  } catch (err) {
+    await audit({ ator: { tipo: 'sistema', id: 'cron', nome: 'Sincronização automática' }, acao: 'custos.sincronizar', resultado: 'erro', detalhe: err instanceof ErroPlanilha ? err.message : 'erro interno' });
+    if (err instanceof ErroPlanilha) return json({ ok: false, error: err.message }, 200);
+    throw err;
+  }
 }
 
 async function listarAprovacoes() {
@@ -92,13 +104,15 @@ async function listarAprovacoes() {
   return { pendentes, recentes: recentes.slice(0, 30) };
 }
 
-export const GET = guarded(async req => {
+const getAdmin = guarded(async req => {
   const r = rota(req);
   if (r === 'custos') return json(await painelCustos());
+  if (r === 'planilha') return json(await infoPlanilha());
   if (r === 'parametros') return json({ params: await getParams(), fornecedores: FORNECEDORES });
   if (r === 'aprovacoes') return json(await listarAprovacoes());
   return json({ error: 'Rota desconhecida.' }, 404);
 });
+export const GET = req => (rota(req) === 'cron' ? cron(req).catch(err => { console.error('[cron]', err.message); return json({ error: 'Erro interno.' }, 500); }) : getAdmin(req));
 
 export const PUT = guarded(async req => {
   const r = rota(req);
@@ -106,7 +120,17 @@ export const PUT = guarded(async req => {
   if (!body || typeof body !== 'object') return json({ error: 'JSON inválido.' }, 400);
   if (r === 'custos') {
     if (!body.itens || typeof body.itens !== 'object') return json({ error: 'Envie a tabela de custos.' }, 422);
-    const doc = await saveCustos(body.itens);
+    let itensNovos = body.itens;
+    if (planilhaLigada(await getPlanilhaCfg())) {
+      // com a planilha ligada, custo e fornecedor ficam como estão; só os ajustes do Admin mudam
+      const atual = (await getCustos()).itens;
+      itensNovos = {};
+      for (const cod of new Set([...Object.keys(atual), ...Object.keys(body.itens)])) {
+        const a = atual[cod] || {}, b = body.itens[cod] || {};
+        itensNovos[cod] = { ...a, comissaoPct: b.comissaoPct ?? null, descontoMaxPct: b.descontoMaxPct ?? null, bloqueado: b.bloqueado === true, fornecedor: a.fornecedor ?? null, faixas: a.faixas || {} };
+      }
+    }
+    const doc = await saveCustos(itensNovos);
     await audit({ ator: ADMIN, acao: 'custos.salvar', alvo: `${Object.keys(doc.itens).length} produtos` });
     return json(await painelCustos());
   }
@@ -114,6 +138,12 @@ export const PUT = guarded(async req => {
     const params = await saveParams(body.params || body);
     await audit({ ator: ADMIN, acao: 'parametros.salvar' });
     return json({ params, fornecedores: FORNECEDORES });
+  }
+  if (r === 'planilha') {
+    try { await configurarPlanilha({ url: body.url, auto: body.auto }); } catch (err) { return erroPlanilha(err); }
+    const info = await infoPlanilha();
+    await audit({ ator: ADMIN, acao: info.ligada ? 'planilha.ligar' : 'planilha.desligar', detalhe: info.ligada ? `automática: ${info.auto ? 'sim' : 'não'}` : '' });
+    return json(info);
   }
   return json({ error: 'Rota desconhecida.' }, 404);
 }, { mutating: true });
@@ -124,6 +154,7 @@ export const POST = guarded(async req => {
   if (!body || typeof body !== 'object') return json({ error: 'JSON inválido.' }, 400);
 
   if (r === 'importar') {
+    if (planilhaLigada(await getPlanilhaCfg())) return json({ error: TRAVADA }, 409);
     const { ok, erros } = parseCsv(body.csv);
     if (!ok.length) return json({ error: erros.length ? `Nenhuma linha válida. Primeiro erro na linha ${erros[0].linha}: ${erros[0].erro}` : 'Cole as linhas do CSV.', erros }, 422);
     const atual = body.substituir ? { itens: {} } : await getCustos();
@@ -137,6 +168,19 @@ export const POST = guarded(async req => {
     await saveCustos(itens);
     await audit({ ator: ADMIN, acao: 'custos.importar', alvo: `${ok.length} linhas`, detalhe: body.substituir ? 'substituiu a tabela' : 'mesclou' });
     return json({ importadas: ok.length, erros, ...(await painelCustos()) });
+  }
+
+  if (r === 'sincronizar') {
+    let res;
+    try { res = await sincronizar({ aplicar: body.aplicar === true, origem: 'manual' }); } catch (err) {
+      if (body.aplicar === true && err instanceof ErroPlanilha) await audit({ ator: ADMIN, acao: 'custos.sincronizar', resultado: 'erro', detalhe: err.message });
+      return erroPlanilha(err);
+    }
+    if (res.aplicado) {
+      await audit({ ator: ADMIN, acao: 'custos.sincronizar', alvo: `${res.resumo.alteradas} alteradas, ${res.resumo.novas} novas, ${res.resumo.removidas} removidas` });
+      return json({ ...res, ...(await painelCustos()) });
+    }
+    return json(res);
   }
 
   if (r === 'aprovacoes') {

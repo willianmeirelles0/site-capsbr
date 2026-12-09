@@ -132,5 +132,11 @@
         }
       ]
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/admin/comercial?r=cron",
+      "schedule": "17 9 * * *"
+    }
   ]
 }

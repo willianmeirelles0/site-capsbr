@@ -313,3 +313,9 @@ input:focus,select:focus,textarea:focus{border-color:var(--teal);box-shadow:0 0 
 .cu-table td,.cu-table th,.aprov .table td{white-space:nowrap}
 .cu-table td.cu-prod,.cu-prod td{white-space:normal}
 .cu-file{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:4px 0 12px}
+.pl-mail{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin:0 0 12px;font-size:13.5px}
+.pl-mail code{background:#f6f4ef;padding:3px 8px;border-radius:6px;font-size:12.5px;word-break:break-all}
+.pl-form{display:flex;flex-direction:column;gap:10px;margin-bottom:10px}
+.pl-form .acts{display:flex;gap:8px;flex-wrap:wrap}
+.pl-diff{max-height:340px;overflow:auto;margin:8px 0}
+.pl-diff .table{min-width:0;width:100%}
