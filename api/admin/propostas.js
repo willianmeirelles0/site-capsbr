@@ -13,6 +13,7 @@ import { guarded, json } from '../_lib/auth.js';
 import { getCatalog } from '../_lib/catalog.js';
 import { getProposta, saveProposta, deleteProposta, listPropostas } from '../_lib/store.js';
 import { clean } from '../../admin/validate.js';
+import { audit, ADMIN } from '../_lib/audit.js';
 
 const newId = () => crypto.randomBytes(6).toString('base64url');
 const round2 = n => Math.round(n * 100) / 100;
@@ -90,6 +91,7 @@ async function upsert(req, existing) {
     atualizadoEm: now,
   };
   await saveProposta(doc);
+  await audit({ ator: ADMIN, acao: existing ? 'proposta.editar' : 'proposta.criar', alvo: doc.id });
   return json(doc, existing ? 200 : 201);
 }
 
@@ -107,5 +109,6 @@ export const DELETE = guarded(async req => {
   const id = new URL(req.url).searchParams.get('id');
   if (!id) return json({ error: 'Falta o id da proposta.' }, 400);
   await deleteProposta(id);
+  await audit({ ator: ADMIN, acao: 'proposta.excluir', alvo: id });
   return json({ ok: true });
 }, { mutating: true });

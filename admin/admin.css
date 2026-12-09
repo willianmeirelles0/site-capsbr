@@ -44,7 +44,7 @@ h1,h2,h3,h4{letter-spacing:-.02em;line-height:1.2}
 .field--full{grid-column:1/-1}
 .field--btn{justify-content:flex-end}
 .opt{font-style:normal;font-weight:500;color:var(--dim);margin-left:4px}
-input[type=text],input[type=search],input[type=password],input[type=date],input[type=time],select,textarea{width:100%;height:42px;padding:0 12px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:#fff;outline:0;transition:border-color .2s,box-shadow .2s}
+input[type=text],input[type=email],input[type=search],input[type=password],input[type=date],input[type=time],select,textarea{width:100%;height:42px;padding:0 12px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:#fff;outline:0;transition:border-color .2s,box-shadow .2s}
 textarea{height:auto;padding:10px 12px;resize:vertical;line-height:1.5}
 input:focus,select:focus,textarea:focus{border-color:var(--teal);box-shadow:0 0 0 3px rgba(20,72,63,.12)}
 .is-invalid,.is-invalid:focus{border-color:var(--red) !important;box-shadow:0 0 0 3px rgba(180,35,24,.1) !important}
@@ -270,3 +270,8 @@ input:focus,select:focus,textarea:focus{border-color:var(--teal);box-shadow:0 0 
 .catlink{margin-top:20px;padding:14px 16px;border-radius:12px;background:#f5f2ec;border:1px dashed var(--line-2);display:flex;flex-direction:column;gap:6px}
 .catlink code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;color:var(--teal);word-break:break-all;user-select:all}
 .catacts{margin-top:16px;display:flex;flex-wrap:wrap;gap:10px}
+
+/* equipe e auditoria */
+.eq-form{display:flex;flex-direction:column;gap:14px;text-align:left}
+.eq-form .help,.modal__body .help{margin-top:-6px}
+.aud-more{display:flex;justify-content:center;margin-top:12px}

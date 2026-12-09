@@ -3,6 +3,7 @@
    DELETE /api/admin/session              → sai */
 import { checkPassword, configured, isAuthed, sessionCookie, clearCookie, sameOrigin, json } from '../_lib/auth.js';
 import { storeKind, rateLimitRedis, rateLimitReset } from '../_lib/store.js';
+import { audit, ADMIN, ANONIMO } from '../_lib/audit.js';
 
 // limite de tentativas por IP: via Redis quando configurado (vale entre instâncias
 // serverless, que é o caso normal na Vercel); em memória só serve para dev local.
@@ -38,10 +39,12 @@ export async function POST(req) {
   try { body = await req.json(); } catch { }
   const pw = typeof body.password === 'string' ? body.password.slice(0, 200) : '';
   if (!checkPassword(pw)) {
+    await audit({ ator: ANONIMO, acao: 'admin.login', resultado: 'negado' });
     await sleep(700);
     return json({ error: 'Senha incorreta.' }, 401);
   }
   await clearTries(ip);
+  await audit({ ator: ADMIN, acao: 'admin.login' });
   return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(req) });
 }
 

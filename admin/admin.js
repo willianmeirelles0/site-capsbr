@@ -205,7 +205,7 @@ function showBanner(kind, text, actions = []) {
 function hideBanner() { const b = $('#banner'); b.hidden = true; delete b.dataset.kind; }
 
 /* ---------- navegação ---------- */
-const TITLES = { produtos: 'Produtos', campanha: 'Campanha', valores: 'Custos do pedido', contato: 'Contato e avisos', catalogo: 'Catálogo', propostas: 'Propostas', historico: 'Histórico', backup: 'Backup' };
+const TITLES = { produtos: 'Produtos', campanha: 'Campanha', valores: 'Custos do pedido', contato: 'Contato e avisos', catalogo: 'Catálogo', propostas: 'Propostas', historico: 'Histórico', backup: 'Backup', equipe: 'Equipe', auditoria: 'Auditoria' };
 function go(view) {
   if (!TITLES[view]) view = 'produtos';
   state.view = view;
@@ -218,6 +218,8 @@ function go(view) {
   if (view === 'historico') loadHistory();
   if (view === 'catalogo') renderCatalogLink();
   if (view === 'propostas') loadPropostas();
+  if (view === 'equipe') loadEquipe();
+  if (view === 'auditoria') loadAuditoria(true);
   window.scrollTo(0, 0);
 }
 $('#nav').addEventListener('click', e => { const b = e.target.closest('button[data-view]'); if (b) go(b.dataset.view); });
@@ -1015,3 +1017,123 @@ $('#propForm').addEventListener('submit', async e => {
   closePropEditor();
   loadPropostas();
 });
+
+/* =========================================================
+   EQUIPE (vendedores)
+   ========================================================= */
+const eq = { list: [] };
+const fmtData = iso => iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+function gerarSenha() {
+  const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const v = crypto.getRandomValues(new Uint32Array(14));
+  return [...v].map(n => abc[n % abc.length]).join('');
+}
+
+async function loadEquipe() {
+  $('#eqBody').innerHTML = '<tr><td colspan="5" class="muted">Carregando…</td></tr>';
+  const r = await api('/api/admin/equipe?r=usuarios');
+  if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
+  if (!r.ok) { $('#eqBody').innerHTML = `<tr><td colspan="5" class="err">${esc(r.data.error || 'Erro ao carregar a equipe.')}</td></tr>`; return; }
+  eq.list = r.data.usuarios || [];
+  $('#eqEmpty').hidden = eq.list.length > 0;
+  $('#eqBody').innerHTML = eq.list.map(u => `<tr data-id="${esc(u.id)}">
+    <td><b>${esc(u.nome)}</b></td>
+    <td>${esc(u.email)}</td>
+    <td>${u.ativo ? '<span class="pill pill--on">Ativo</span>' : '<span class="pill pill--off">Desativado</span>'}</td>
+    <td>${fmtData(u.criadoEm)}</td>
+    <td><div class="acts">
+      <button class="btn btn--sm btn--ghost" data-eq="senha">Redefinir senha</button>
+      ${u.ativo ? '<button class="btn btn--sm btn--danger-ghost" data-eq="off">Desativar</button>' : '<button class="btn btn--sm btn--ghost" data-eq="on">Reativar</button>'}
+    </div></td></tr>`).join('');
+}
+
+function senhaHtml(label, senha) {
+  return `<label class="field"><span>${esc(label)}</span><input type="text" id="eqSenha" value="${esc(senha)}" minlength="10" maxlength="200" autocomplete="off"></label>
+    <p class="help">Mínimo de 10 caracteres. Copie e envie ao vendedor por um canal seguro; ela não aparece de novo depois de salvar.</p>`;
+}
+
+$('#eqNewBtn').addEventListener('click', async () => {
+  const ok = await modal({
+    title: 'Novo vendedor', ok: 'Criar',
+    html: `<div class="eq-form">
+      <label class="field"><span>Nome</span><input type="text" id="eqNome" maxlength="60" autocomplete="off"></label>
+      <label class="field"><span>E-mail</span><input type="email" id="eqEmail" maxlength="120" autocomplete="off"></label>
+      ${senhaHtml('Senha inicial', gerarSenha())}
+    </div>`,
+  });
+  if (!ok) return;
+  const body = { nome: $('#eqNome').value, email: $('#eqEmail').value, senha: $('#eqSenha').value };
+  const r = await api('/api/admin/equipe?r=usuarios', { method: 'POST', body });
+  if (!r.ok) return toast(r.data.error || 'Erro ao criar o vendedor.', 'err');
+  toast(`Vendedor criado. Acesso em ${location.origin}/vendedor`, 'ok');
+  loadEquipe();
+});
+
+$('#eqBody').addEventListener('click', async e => {
+  const b = e.target.closest('[data-eq]'); if (!b) return;
+  const u = eq.list.find(x => x.id === b.closest('tr').dataset.id); if (!u) return;
+  let body, msg;
+  if (b.dataset.eq === 'off') {
+    const ok = await modal({ title: 'Desativar vendedor?', html: `<p><b>${esc(u.nome)}</b> perde o acesso na hora, inclusive em sessões abertas. O histórico dele continua guardado e dá para reativar depois.</p>`, ok: 'Desativar', danger: true });
+    if (!ok) return;
+    body = { ativo: false }; msg = 'Vendedor desativado. O acesso foi encerrado.';
+  } else if (b.dataset.eq === 'on') {
+    body = { ativo: true }; msg = 'Vendedor reativado.';
+  } else {
+    const ok = await modal({ title: `Nova senha para ${u.nome}`, ok: 'Salvar senha', html: senhaHtml('Nova senha', gerarSenha()) + '<p class="help">As sessões abertas dele são encerradas.</p>' });
+    if (!ok) return;
+    body = { senha: $('#eqSenha').value }; msg = 'Senha redefinida.';
+  }
+  const r = await api(`/api/admin/equipe?r=usuarios&id=${encodeURIComponent(u.id)}`, { method: 'PUT', body });
+  if (!r.ok) return toast(r.data.error || 'Erro ao salvar.', 'err');
+  toast(msg, 'ok');
+  loadEquipe();
+});
+
+/* =========================================================
+   AUDITORIA
+   ========================================================= */
+const AUD_ACOES = {
+  'admin.login': 'Entrada no painel (admin)',
+  'vendedor.login': 'Entrada do vendedor',
+  'vendedor.logout': 'Saída do vendedor',
+  'vendedor.trocar_senha': 'Vendedor trocou a senha',
+  'usuario.criar': 'Vendedor criado',
+  'usuario.editar': 'Vendedor editado',
+  'usuario.desativar': 'Vendedor desativado',
+  'usuario.reativar': 'Vendedor reativado',
+  'usuario.redefinir_senha': 'Senha redefinida pelo admin',
+  'catalogo.publicar': 'Catálogo publicado',
+  'proposta.criar': 'Proposta criada',
+  'proposta.editar': 'Proposta editada',
+  'proposta.excluir': 'Proposta excluída',
+};
+const AUD_RES = { ok: '<span class="pill pill--on">ok</span>', negado: '<span class="pill pill--ended">negado</span>', erro: '<span class="pill pill--off">erro</span>' };
+const aud = { proximo: 0, carregando: false };
+
+async function loadAuditoria(reset) {
+  if (aud.carregando) return;
+  if (reset) { aud.proximo = 0; $('#audBody').innerHTML = '<tr><td colspan="5" class="muted">Carregando…</td></tr>'; }
+  aud.carregando = true;
+  if (!eq.list.length) { const u = await api('/api/admin/equipe?r=usuarios'); if (u.ok) eq.list = u.data.usuarios || []; }
+  const q = encodeURIComponent($('#audQ').value.trim());
+  const r = await api(`/api/admin/equipe?r=auditoria&offset=${aud.proximo}&q=${q}`);
+  aud.carregando = false;
+  if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
+  if (!r.ok) { $('#audBody').innerHTML = `<tr><td colspan="5" class="err">${esc(r.data.error || 'Erro ao carregar o log.')}</td></tr>`; return; }
+  const nomes = new Map(eq.list.map(u => [u.id, u.nome]));
+  const linhas = (r.data.itens || []).map(e => `<tr>
+    <td>${fmtData(e.ts)}</td>
+    <td>${e.ator && e.ator.nome ? esc(e.ator.nome) : '<span class="muted">não identificado</span>'}</td>
+    <td>${esc(AUD_ACOES[e.acao] || e.acao)}${e.detalhe ? `<br><small class="muted">${esc(e.detalhe)}</small>` : ''}</td>
+    <td>${e.alvo ? esc(nomes.get(e.alvo) || e.alvo) : ''}</td>
+    <td>${AUD_RES[e.resultado] || esc(e.resultado)}</td></tr>`).join('');
+  if (reset) $('#audBody').innerHTML = linhas; else $('#audBody').insertAdjacentHTML('beforeend', linhas);
+  $('#audEmpty').hidden = $('#audBody').children.length > 0;
+  aud.proximo = r.data.proximo;
+  $('#audMore').hidden = aud.proximo == null;
+}
+$('#audReload').addEventListener('click', () => loadAuditoria(true));
+$('#audMore').addEventListener('click', () => loadAuditoria(false));
+let audTimer;
+$('#audQ').addEventListener('input', () => { clearTimeout(audTimer); audTimer = setTimeout(() => loadAuditoria(true), 300); });

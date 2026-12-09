@@ -42,6 +42,8 @@
       <button data-view="propostas"><i>🔗</i>Propostas</button>
       <button data-view="historico"><i>↺</i>Histórico</button>
       <button data-view="backup"><i>⇅</i>Backup</button>
+      <button data-view="equipe"><i>☺</i>Equipe</button>
+      <button data-view="auditoria"><i>≡</i>Auditoria</button>
     </nav>
     <div class="side__foot">
       <a href="/" target="_blank" rel="noopener" class="side__link">Ver site ↗</a>
@@ -147,6 +149,32 @@
         </div>
         <div class="table-wrap"><table class="table"><thead><tr><th>Cliente</th><th class="num">Fórmulas</th><th>Preços</th><th>Atualizada em</th><th class="c-act"></th></tr></thead><tbody id="propBody"></tbody></table></div>
         <p class="empty" id="propEmpty" hidden>Nenhuma proposta criada ainda.</p>
+      </div>
+    </section>
+
+    <!-- EQUIPE -->
+    <section class="view" data-view="equipe" hidden>
+      <div class="card">
+        <div class="card__head">
+          <div><h3>Vendedores</h3><p class="muted">Cada vendedor entra em <b>/vendedor</b> com e-mail e senha próprios e não vê custos, fornecedores nem margens. Desativar corta o acesso na hora. Usuários não são apagados, para manter o histórico de vendas e comissões.</p></div>
+          <button type="button" class="btn btn--primary" id="eqNewBtn">+ Novo vendedor</button>
+        </div>
+        <div class="table-wrap"><table class="table"><thead><tr><th>Nome</th><th>E-mail</th><th>Status</th><th>Criado em</th><th class="c-act"></th></tr></thead><tbody id="eqBody"></tbody></table></div>
+        <p class="empty" id="eqEmpty" hidden>Nenhum vendedor cadastrado ainda.</p>
+      </div>
+    </section>
+
+    <!-- AUDITORIA -->
+    <section class="view" data-view="auditoria" hidden>
+      <div class="card">
+        <div class="card__head">
+          <div><h3>Log de auditoria</h3><p class="muted">Registro de entradas no painel, ações na equipe, propostas e publicações do catálogo. Senhas e dados sensíveis nunca são gravados aqui.</p></div>
+          <button class="btn btn--ghost" id="audReload">Atualizar</button>
+        </div>
+        <div class="toolbar"><div class="search"><input type="search" id="audQ" placeholder="Filtrar por ação, pessoa ou registro" aria-label="Filtrar auditoria"></div></div>
+        <div class="table-wrap"><table class="table"><thead><tr><th>Data e hora</th><th>Quem</th><th>Ação</th><th>Registro</th><th>Resultado</th></tr></thead><tbody id="audBody"></tbody></table></div>
+        <p class="empty" id="audEmpty" hidden>Nada registrado ainda.</p>
+        <div class="aud-more"><button class="btn btn--ghost" id="audMore" hidden>Carregar mais</button></div>
       </div>
     </section>
 

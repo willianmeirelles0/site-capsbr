@@ -4,6 +4,7 @@ import { guarded, json } from '../_lib/auth.js';
 import { getCatalog, getDefaults } from '../_lib/catalog.js';
 import { saveCurrent } from '../_lib/store.js';
 import { normalizeCatalog, clean } from '../../admin/validate.js';
+import { audit, ADMIN } from '../_lib/audit.js';
 
 export const GET = guarded(async () => {
   const doc = await getCatalog();
@@ -24,5 +25,6 @@ export const PUT = guarded(async req => {
   }
   const meta = { rev: rev + 1, savedAt: new Date().toISOString(), note: clean(body.note, 120), count: catalog.products.length };
   await saveCurrent({ catalog, meta });
+  await audit({ ator: ADMIN, acao: 'catalogo.publicar', alvo: `v${meta.rev}`, detalhe: meta.note });
   return json({ ok: true, catalog, meta });
 }, { mutating: true });

@@ -24,7 +24,7 @@ async function redis(...cmds) {
   return out.map(r => r.result);
 }
 
-const DIR = path.join(process.cwd(), '.data');
+const DIR = process.env.CAPSBR_DATA_DIR || path.join(process.cwd(), '.data');
 const FILE = path.join(DIR, 'catalog.json'), HFILE = path.join(DIR, 'history.json');
 const PROP_FILE = path.join(DIR, 'propostas.json');
 const PROP_KEY = id => `capsbr:proposta:${id}`, PROP_INDEX = 'capsbr:propostas:index';
@@ -108,4 +108,77 @@ export async function listPropostas() {
   else return [];
   const docs = await Promise.all(ids.map(getProposta));
   return docs.filter(Boolean).sort((a, b) => (b.atualizadoEm || '').localeCompare(a.atualizadoEm || ''));
+}
+
+/* ---------- chave-valor genérico (usuários, sessões, auditoria) ----------
+   Mesmas operações nos dois modos: Redis em produção, arquivo .data/kv.json
+   em dev e nos testes. No modo arquivo, as escritas passam por uma fila para
+   não se atropelarem dentro do mesmo processo. */
+const KV_FILE = path.join(DIR, 'kv.json');
+let kvQueue = Promise.resolve();
+function fileKv(fn) {
+  const run = kvQueue.then(async () => {
+    const db = await readJSON(KV_FILE, { s: {}, set: {}, l: {} });
+    const now = Date.now();
+    for (const [k, v] of Object.entries(db.s)) if (v.exp && v.exp <= now) delete db.s[k];
+    const out = await fn(db, now);
+    await writeJSON(KV_FILE, db);
+    return out;
+  });
+  kvQueue = run.catch(() => {});
+  return run;
+}
+const needStore = () => { const k = storeKind(); if (k === 'none') throw new Error('NO_STORE'); return k; };
+
+export async function kvGet(key) {
+  if (needStore() === 'redis') return (await redis(['GET', key]))[0] ?? null;
+  return fileKv(db => (db.s[key] ? db.s[key].v : null));
+}
+
+export async function kvSet(key, value, ttlSeconds = 0) {
+  if (needStore() === 'redis') { await redis(ttlSeconds ? ['SET', key, value, 'EX', ttlSeconds] : ['SET', key, value]); return; }
+  return fileKv((db, now) => { db.s[key] = { v: value, exp: ttlSeconds ? now + ttlSeconds * 1000 : 0 }; });
+}
+
+export async function kvDel(...keys) {
+  if (!keys.length) return;
+  if (needStore() === 'redis') { await redis(['DEL', ...keys]); return; }
+  return fileKv(db => { for (const k of keys) { delete db.s[k]; delete db.set[k]; delete db.l[k]; } });
+}
+
+/** incrementa um contador; o prazo de expiração é definido só na criação */
+export async function kvIncr(key, ttlSeconds) {
+  if (needStore() === 'redis') { const [n] = await redis(['INCR', key], ['EXPIRE', key, ttlSeconds, 'NX']); return n; }
+  return fileKv((db, now) => {
+    const cur = db.s[key];
+    const n = (cur ? Number(cur.v) : 0) + 1;
+    db.s[key] = { v: String(n), exp: cur ? cur.exp : now + ttlSeconds * 1000 };
+    return n;
+  });
+}
+
+export async function kvSadd(key, member) {
+  if (needStore() === 'redis') { await redis(['SADD', key, member]); return; }
+  return fileKv(db => { const s = new Set(db.set[key] || []); s.add(member); db.set[key] = [...s]; });
+}
+
+export async function kvSrem(key, member) {
+  if (needStore() === 'redis') { await redis(['SREM', key, member]); return; }
+  return fileKv(db => { db.set[key] = (db.set[key] || []).filter(m => m !== member); });
+}
+
+export async function kvSmembers(key) {
+  if (needStore() === 'redis') return (await redis(['SMEMBERS', key]))[0] || [];
+  return fileKv(db => [...(db.set[key] || [])]);
+}
+
+/** insere no início da lista e mantém só os `max` mais recentes */
+export async function kvLpush(key, value, max) {
+  if (needStore() === 'redis') { await redis(['LPUSH', key, value], ['LTRIM', key, 0, max - 1]); return; }
+  return fileKv(db => { db.l[key] = [value, ...(db.l[key] || [])].slice(0, max); });
+}
+
+export async function kvLrange(key, start, stop) {
+  if (needStore() === 'redis') return (await redis(['LRANGE', key, start, stop]))[0] || [];
+  return fileKv(db => (db.l[key] || []).slice(start, stop + 1));
 }

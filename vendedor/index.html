@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Área do vendedor · CapsBR</title>
+<link rel="icon" href="/assets/img/capsbr-logo-header.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="/admin/admin.css">
+<link rel="stylesheet" href="/vendedor/vendedor.css">
+</head>
+<body>
+
+<!-- ============ LOGIN ============ -->
+<main class="login" id="login" hidden>
+  <form class="login__card" id="loginForm" autocomplete="on">
+    <span class="logo" aria-label="CapsBR"></span>
+    <h1>Área do vendedor</h1>
+    <p class="muted">Entre com o e-mail e a senha que a CapsBR enviou para você.</p>
+    <label class="field"><span>E-mail</span><input type="email" id="loginEmail" name="email" autocomplete="username" required maxlength="120"></label>
+    <label class="field"><span>Senha</span><input type="password" id="loginPw" name="password" autocomplete="current-password" required maxlength="200"></label>
+    <p class="login__err" id="loginErr" role="alert" hidden></p>
+    <button class="btn btn--primary btn--block" type="submit" id="loginBtn">Entrar</button>
+  </form>
+</main>
+
+<!-- ============ APP ============ -->
+<div class="vapp" id="app" hidden>
+  <header class="vtop">
+    <span class="logo" aria-label="CapsBR"></span>
+    <span class="vtop__title">Área do vendedor</span>
+    <span class="vtop__user" id="userName"></span>
+    <button class="btn btn--ghost btn--sm" id="logoutBtn">Sair</button>
+  </header>
+
+  <main class="vmain">
+    <div class="card">
+      <h3 id="hello">Olá!</h3>
+      <p class="muted">Seu acesso está ativo. As ferramentas de venda (catálogo com comissões, cálculo de pedido, propostas e extrato) chegam nas próximas etapas.</p>
+    </div>
+
+    <form class="card" id="pwForm" autocomplete="off">
+      <h3>Trocar senha</h3>
+      <p class="muted">Ao trocar, as outras sessões abertas com a sua conta são encerradas.</p>
+      <div class="vgrid">
+        <label class="field"><span>Senha atual</span><input type="password" id="pwAtual" autocomplete="current-password" required maxlength="200"></label>
+        <label class="field"><span>Nova senha (mínimo 10 caracteres)</span><input type="password" id="pwNova" autocomplete="new-password" required minlength="10" maxlength="200"></label>
+        <label class="field"><span>Repita a nova senha</span><input type="password" id="pwNova2" autocomplete="new-password" required minlength="10" maxlength="200"></label>
+      </div>
+      <p class="login__err" id="pwErr" role="alert" hidden></p>
+      <div><button class="btn btn--primary" type="submit" id="pwBtn">Salvar nova senha</button></div>
+    </form>
+  </main>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script type="module" src="/vendedor/vendedor.js"></script>
+</body>
+</html>
