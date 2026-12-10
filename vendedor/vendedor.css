@@ -54,3 +54,40 @@
 .pitem .affix em{padding:0 12px}
 .pitem__c b{white-space:nowrap}
 .pw-ok{margin:14px 0 0;justify-content:space-between}
+
+/* ---------- fase 2B.1: vendas e comissões ---------- */
+.vgrid--2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.vgrid--frete{grid-template-columns:200px minmax(0,1fr)}
+.vsub{font-size:14px;margin:6px 0 2px}
+.chk-row{display:flex;gap:10px;align-items:flex-start;margin-top:12px;font-size:13.5px;cursor:pointer}
+.chk-row input{margin-top:3px;width:16px;height:16px;accent-color:var(--teal)}
+.chk-row small{display:block;margin-top:2px}
+.ped-pend{margin:10px 0}
+.ped-pend ul{margin:6px 0 0 18px;font-size:13px}
+.vsum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:10px}
+.vsum > div{background:#fbfaf6;border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:2px}
+.vsum span{font-size:12px;color:var(--muted);font-weight:600}
+.vsum b{font-size:18px}
+.vsum small{font-size:11.5px;color:var(--muted)}
+.vsum .is-main{background:var(--teal-soft);border-color:#cfe3dc}
+.vsum .is-main b{color:var(--teal)}
+.vsum .is-neg b{color:var(--red)}
+.vbar{height:6px;border-radius:99px;background:#ebe7de;overflow:hidden;margin:4px 0 2px}
+.vbar i{display:block;height:100%;background:var(--teal)}
+.st{display:inline-block;font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:999px;white-space:nowrap;background:#eeece7;color:var(--muted)}
+.st--aguardando_sinal,.st--sinal_pago,.st--em_producao{background:var(--amber-soft);color:var(--amber)}
+.st--faturado{background:#eef0fb;color:#3a4aa0}
+.st--quitado{background:var(--green-soft);color:var(--green)}
+.st--cancelado,.st--devolvido{background:var(--red-soft);color:var(--red)}
+.vdet__head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.vdet__grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 24px;margin:12px 0;font-size:13.5px}
+.vdet__grid dt{color:var(--muted);font-size:12px;font-weight:600;margin-top:6px}
+.vdet__grid dd{margin:0}
+.vhist{list-style:none;margin:8px 0 0;padding:0;font-size:13px}
+.vhist li{padding:6px 0;border-top:1px dashed var(--line)}
+.vhist small{color:var(--muted)}
+.table td.neg,.vsum .neg{color:var(--red)}
+@media (max-width:720px){
+  .vgrid--2,.vgrid--frete,.vdet__grid{grid-template-columns:1fr}
+  .vsum{grid-template-columns:1fr 1fr}
+}

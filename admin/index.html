@@ -42,6 +42,8 @@
       <button data-view="propostas"><i>🔗</i>Propostas</button>
       <span class="side__group">Comercial</span>
       <button data-view="aprovacoes"><i>✓</i>Aprovações <b class="count" id="aprovCount" hidden></b></button>
+      <button data-view="vendas"><i>▤</i>Vendas</button>
+      <button data-view="comissoes"><i>¤</i>Comissões</button>
       <button data-view="custos"><i>$</i>Custos e comissões</button>
       <button data-view="parametros"><i>⚙</i>Parâmetros</button>
       <button data-view="historico"><i>↺</i>Histórico</button>
@@ -168,7 +170,7 @@
     <section class="view" data-view="aprovacoes" hidden>
       <div class="card">
         <div class="card__head">
-          <div><h3>Pedidos de desconto</h3><p class="muted">Quando o vendedor dá um desconto acima do automático, a proposta fica parada aqui e o link não abre para o cliente até você aprovar. Aqui você vê o custo, a comissão e o líquido da CapsBR de cada linha antes de decidir.</p></div>
+          <div><h3>Pedidos de desconto</h3><p class="muted">Quando o vendedor dá um desconto acima do automático, a proposta ou a venda fica parada aqui: o link da proposta não abre para o cliente e a venda não pode ser enviada até você aprovar. Aqui você vê o custo, a comissão e o líquido da CapsBR de cada linha antes de decidir.</p></div>
           <button class="btn btn--ghost" id="aprovReload">Atualizar</button>
         </div>
         <div id="aprovPend"></div>
@@ -178,6 +180,40 @@
         <h3>Decididos recentemente</h3>
         <div class="table-wrap"><table class="table"><thead><tr><th>Cliente</th><th>Vendedor</th><th>Decisão</th><th>Observação</th><th>Em</th></tr></thead><tbody id="aprovHist"></tbody></table></div>
       </div>
+    </section>
+
+    <!-- VENDAS -->
+    <section class="view" data-view="vendas" hidden>
+      <div class="card">
+        <div class="card__head">
+          <div><h3>Vendas</h3><p class="muted">Vendas registradas pelos vendedores. Só você marca sinal, produção, faturamento e pagamento. Ao marcar "Quitado", informe a data em que o pagamento do cliente compensou: ela define quando a comissão é paga e em que mês conta para o bônus.</p></div>
+          <button class="btn btn--ghost" id="vaReload">Atualizar</button>
+        </div>
+        <div class="toolbar">
+          <div class="search"><input type="search" id="vaQ" placeholder="Buscar por cliente ou vendedor" aria-label="Buscar venda"></div>
+          <select id="vaSt" class="sel-sm" aria-label="Filtrar por status">
+            <option value="">Todas, menos rascunhos</option><option value="andamento">Em andamento</option><option value="rascunho">Rascunhos</option><option value="aguardando_sinal">Aguardando sinal</option><option value="sinal_pago">Sinal pago</option><option value="em_producao">Em produção</option><option value="faturado">Faturado</option><option value="quitado">Quitado</option><option value="cancelado">Cancelado</option><option value="devolvido">Devolvido</option>
+          </select>
+          <select id="vaVend" class="sel-sm" aria-label="Filtrar por vendedor"><option value="">Todos os vendedores</option></select>
+          <input type="month" id="vaMes" class="sel-sm" aria-label="Mês" title="Vendas criadas ou quitadas no mês">
+        </div>
+        <div class="cu-sum" id="vaSum"></div>
+        <div class="table-wrap"><table class="table"><thead><tr><th>Cliente</th><th>Vendedor</th><th>Status</th><th class="num">Total</th><th class="num">Comissão</th><th>Datas</th><th class="c-act"></th></tr></thead><tbody id="vaBody"></tbody></table></div>
+        <p class="empty" id="vaEmpty" hidden>Nenhuma venda com esse filtro.</p>
+      </div>
+    </section>
+
+    <!-- COMISSÕES -->
+    <section class="view" data-view="comissoes" hidden>
+      <div class="card" id="coLista">
+        <div class="card__head">
+          <div><h3>Comissões por vendedor</h3><p class="muted">Pagamento compensado do dia 1 ao 10: comissão paga até o dia 15. Do dia 11 ao fim do mês: até o dia 10 do mês seguinte. O bônus do mês sai no dia 10 do mês seguinte. A nota fiscal do vendedor chega 2 dias úteis antes. Débitos de estorno saem automaticamente do próximo pagamento.</p></div>
+          <button class="btn btn--ghost" id="coReload">Atualizar</button>
+        </div>
+        <div class="table-wrap"><table class="table"><thead><tr><th>Vendedor</th><th class="num">Prevista</th><th class="num">A pagar</th><th class="num">Débito</th><th class="num">Já paga</th><th>Próximo pagamento</th><th class="num">Vendas do mês</th><th class="c-act"></th></tr></thead><tbody id="coBody"></tbody></table></div>
+        <p class="empty" id="coEmpty" hidden>Nenhum vendedor cadastrado ainda.</p>
+      </div>
+      <div id="coDet" hidden></div>
     </section>
 
     <!-- CUSTOS E COMISSÕES -->
@@ -422,6 +458,23 @@
       <small class="muted" id="propErr"></small>
       <button type="button" class="btn btn--ghost" data-close-prop>Cancelar</button>
       <button type="submit" class="btn btn--primary" id="propSaveBtn">Salvar proposta</button>
+    </footer>
+  </form>
+</div>
+
+<!-- ============ DETALHE DA VENDA ============ -->
+<div class="drawer" id="vaDrawer" hidden>
+  <div class="drawer__veil" data-close-va></div>
+  <form class="drawer__panel" id="vaForm" novalidate>
+    <header class="drawer__head">
+      <div><small class="muted" id="vaMode">Venda</small><h3 id="vaTitle">Venda</h3></div>
+      <button type="button" class="icon-btn" data-close-va aria-label="Fechar">✕</button>
+    </header>
+    <div class="drawer__body" id="vaBodyDet"></div>
+    <footer class="drawer__foot">
+      <small class="muted" id="vaErr"></small>
+      <button type="button" class="btn btn--ghost" data-close-va>Fechar</button>
+      <button type="submit" class="btn btn--primary" id="vaSalvar">Salvar alterações</button>
     </footer>
   </form>
 </div>

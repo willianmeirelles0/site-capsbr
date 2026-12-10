@@ -207,7 +207,7 @@ function showBanner(kind, text, actions = []) {
 function hideBanner() { const b = $('#banner'); b.hidden = true; delete b.dataset.kind; }
 
 /* ---------- navegação ---------- */
-const TITLES = { produtos: 'Produtos', campanha: 'Campanha', valores: 'Custos do pedido', contato: 'Contato e avisos', catalogo: 'Catálogo', propostas: 'Propostas', historico: 'Histórico', backup: 'Backup', equipe: 'Equipe', auditoria: 'Auditoria', aprovacoes: 'Aprovações', custos: 'Custos e comissões', parametros: 'Parâmetros comerciais' };
+const TITLES = { produtos: 'Produtos', campanha: 'Campanha', valores: 'Custos do pedido', contato: 'Contato e avisos', catalogo: 'Catálogo', propostas: 'Propostas', historico: 'Histórico', backup: 'Backup', equipe: 'Equipe', auditoria: 'Auditoria', aprovacoes: 'Aprovações', vendas: 'Vendas', comissoes: 'Comissões', custos: 'Custos e comissões', parametros: 'Parâmetros comerciais' };
 function go(view) {
   if (!TITLES[view]) view = 'produtos';
   state.view = view;
@@ -223,6 +223,8 @@ function go(view) {
   if (view === 'equipe') loadEquipe();
   if (view === 'auditoria') loadAuditoria(true);
   if (view === 'aprovacoes') loadAprovacoes();
+  if (view === 'vendas') loadVendasAdm();
+  if (view === 'comissoes') loadComissoes();
   if (view === 'custos') loadCustos();
   if (view === 'parametros') loadParametros();
   window.scrollTo(0, 0);
@@ -1275,10 +1277,11 @@ function renderAprovCount() {
   const n = aprov.pendentes.length, b = $('#aprovCount');
   b.hidden = !n; b.textContent = n;
 }
+const tipoTag = a => (a.tipo === 'venda' ? '<span class="st st--venda">Venda</span>' : '<span class="st">Proposta</span>');
 function renderAprovacoes() {
   $('#aprovEmpty').hidden = aprov.pendentes.length > 0;
-  $('#aprovPend').innerHTML = aprov.pendentes.map(a => `<div class="aprov" data-id="${esc(a.id)}">
-    <div class="aprov__head"><div><b>${esc(a.cliente || '(sem nome)')}</b> <span class="muted">· ${esc(a.vendedorNome || '')} · ${fmtData(a.pedidoEm)}</span></div>
+  $('#aprovPend').innerHTML = aprov.pendentes.map(a => `<div class="aprov" data-id="${esc(a.id)}" data-tipo="${esc(a.tipo || 'proposta')}">
+    <div class="aprov__head"><div>${tipoTag(a)} <b>${esc(a.cliente || '(sem nome)')}</b> <span class="muted">· ${esc(a.vendedorNome || '')} · ${fmtData(a.pedidoEm)}</span></div>
       <div class="acts"><button class="btn btn--sm btn--danger-ghost" data-ap="recusar">Recusar</button><button class="btn btn--sm btn--primary" data-ap="aprovar">Aprovar</button></div></div>
     <p class="aprov__just">“${esc(a.justificativa)}”</p>
     <div class="table-wrap"><table class="table"><thead><tr><th>Fórmula</th><th class="num">Qtd</th><th class="num">Desconto</th><th class="num">Automático</th><th class="num">Preço final</th><th class="num">Produtos</th><th class="num">Comissão</th><th class="num">Líquido CapsBR</th><th class="num">Margem líq.</th></tr></thead><tbody>
@@ -1290,25 +1293,367 @@ function renderAprovacoes() {
     </tbody></table></div>
     ${a.totais ? `<p class="hint">Produtos ${brl(a.totais.produtos)} · total ao cliente ${brl(a.totais.total)} · comissão ${brl(a.totais.comissao)}</p>` : ''}
   </div>`).join('');
-  $('#aprovHist').innerHTML = aprov.recentes.length ? aprov.recentes.map(a => `<tr><td>${esc(a.cliente || '(sem nome)')}</td><td>${esc(a.vendedorNome || '')}</td>
+  $('#aprovHist').innerHTML = aprov.recentes.length ? aprov.recentes.map(a => `<tr><td>${tipoTag(a)} ${esc(a.cliente || '(sem nome)')}</td><td>${esc(a.vendedorNome || '')}</td>
     <td>${a.status === 'aprovada' ? '<span class="pill pill--on">Aprovado</span>' : a.status === 'recusada' ? '<span class="pill pill--off">Recusado</span>' : esc(a.status)}</td>
     <td>${esc(a.nota || '')}</td><td>${fmtData(a.decididoEm)}</td></tr>`).join('') : '<tr><td colspan="5" class="muted">Nada decidido ainda.</td></tr>';
 }
 $('#aprovReload').addEventListener('click', () => loadAprovacoes());
 $('#aprovPend').addEventListener('click', async e => {
   const b = e.target.closest('[data-ap]'); if (!b) return;
-  const id = b.closest('[data-id]').dataset.id, acao = b.dataset.ap;
+  const box = b.closest('[data-id]'), id = box.dataset.id, acao = b.dataset.ap, venda = box.dataset.tipo === 'venda';
   const res = await modal({
     title: acao === 'aprovar' ? 'Aprovar o desconto?' : 'Recusar o desconto?',
-    html: acao === 'aprovar' ? '<p>O link da proposta passa a abrir para o cliente com esse desconto.</p>' : '<p>O vendedor vê a recusa e precisa ajustar a proposta.</p>',
+    html: acao === 'aprovar'
+      ? (venda ? '<p>A venda fica liberada para o vendedor enviar com esse desconto.</p>' : '<p>O link da proposta passa a abrir para o cliente com esse desconto.</p>')
+      : (venda ? '<p>O vendedor vê a recusa e precisa ajustar o desconto da venda.</p>' : '<p>O vendedor vê a recusa e precisa ajustar a proposta.</p>'),
     ok: acao === 'aprovar' ? 'Aprovar' : 'Recusar', danger: acao !== 'aprovar',
     input: { label: 'Observação para o vendedor (opcional)', max: 300 },
   });
   if (!res) return;
-  const r = await api(`/api/admin/comercial?r=aprovacoes&id=${encodeURIComponent(id)}`, { method: 'POST', body: { acao, nota: res.value || '' } });
+  const r = await api(`/api/admin/comercial?r=aprovacoes&id=${encodeURIComponent(id)}${venda ? '&tipo=venda' : ''}`, { method: 'POST', body: { acao, nota: res.value || '' } });
   if (!r.ok) return toast(r.data.error || 'Erro ao decidir.', 'err');
   Object.assign(aprov, r.data); renderAprovCount(); renderAprovacoes();
-  toast(acao === 'aprovar' ? 'Desconto aprovado. O link já abre.' : 'Desconto recusado.', 'ok');
+  toast(acao === 'aprovar' ? (venda ? 'Desconto aprovado. O vendedor já pode enviar a venda.' : 'Desconto aprovado. O link já abre.') : 'Desconto recusado.', 'ok');
+});
+
+/* =========================================================
+   COMERCIAL · vendas
+   ========================================================= */
+const VSTN = { rascunho: 'Rascunho', aguardando_sinal: 'Aguardando sinal', sinal_pago: 'Sinal pago', em_producao: 'Em produção', faturado: 'Faturado', quitado: 'Quitado', cancelado: 'Cancelado', devolvido: 'Devolvido' };
+const VFORMA = { pix: 'Pix', cartao: 'Cartão', boleto: 'Boleto', transferencia: 'Transferência', outro: 'Outro' };
+const VANDAMENTO = ['aguardando_sinal', 'sinal_pago', 'em_producao', 'faturado'];
+const vstPill = s => `<span class="st st--${esc(s)}">${esc(VSTN[s] || s)}</span>`;
+const dBR = s => (s ? String(s).slice(0, 10).split('-').reverse().join('/') : '');
+const hojeLocal = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const mesNome = m => (m ? `${MESES[Number(m.slice(5, 7)) - 1]} de ${m.slice(0, 4)}` : '');
+const dinheiro = v => { const n = toNumber(v); return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN; };
+const freteIn = n => (n ? money(n) : '');
+
+const va = { vendas: [], vendedores: [], aberta: null };
+async function loadVendasAdm() {
+  $('#vaBody').innerHTML = '<tr><td colspan="7" class="muted">Carregando…</td></tr>';
+  const r = await api('/api/admin/comercial?r=vendas');
+  if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
+  if (!r.ok) { $('#vaBody').innerHTML = `<tr><td colspan="7" class="err">${esc(r.data.error || 'Erro ao carregar as vendas.')}</td></tr>`; return; }
+  va.vendas = r.data.vendas || []; va.vendedores = r.data.vendedores || [];
+  const sel = $('#vaVend'), atual = sel.value;
+  const nomes = new Map(va.vendedores.map(u => [u.id, u.nome]));
+  for (const v of va.vendas) if (!nomes.has(v.vendedorId)) nomes.set(v.vendedorId, v.vendedorNome || v.vendedorId);
+  sel.innerHTML = '<option value="">Todos os vendedores</option>' + [...nomes].sort((a, b) => a[1].localeCompare(b[1], 'pt-BR')).map(([id, n]) => `<option value="${esc(id)}">${esc(n)}</option>`).join('');
+  sel.value = atual;
+  renderVendasAdm();
+}
+function vendasFiltradas() {
+  const q = $('#vaQ').value.trim().toLowerCase(), st = $('#vaSt').value, vend = $('#vaVend').value, mes = $('#vaMes').value;
+  return va.vendas.filter(v => {
+    if (st === '' && v.status === 'rascunho') return false;
+    if (st === 'andamento' && !VANDAMENTO.includes(v.status)) return false;
+    if (st && st !== 'andamento' && v.status !== st) return false;
+    if (vend && v.vendedorId !== vend) return false;
+    if (mes && !String(v.datas.criadaEm || '').startsWith(mes) && !String(v.datas.quitadoEm || '').startsWith(mes)) return false;
+    if (q && ![v.cliente && v.cliente.nome, v.vendedorNome].join(' ').toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+function renderVendasAdm() {
+  const list = vendasFiltradas();
+  const soma = f => list.reduce((s, v) => s + (f(v) || 0), 0);
+  $('#vaEmpty').hidden = list.length > 0;
+  $('#vaSum').innerHTML = list.length ? `<span><b>${list.length}</b> ${list.length === 1 ? 'venda' : 'vendas'}</span><span>Produtos <b>${brl(soma(v => v.totais.produtos))}</b></span><span>Total aos clientes <b>${brl(soma(v => v.totais.total))}</b></span><span>Comissões <b>${brl(soma(v => (['cancelado', 'devolvido'].includes(v.status) ? 0 : v.comissao.valor)))}</b></span>` : '';
+  $('#vaBody').innerHTML = list.map(v => `<tr data-id="${esc(v.id)}">
+    <td><b>${esc((v.cliente && v.cliente.nome) || '(sem nome)')}</b>${v.vendaInterna ? ' <span class="st">interna</span>' : ''}<br><small class="muted">${v.itens.length} ${v.itens.length === 1 ? 'fórmula' : 'fórmulas'}${v.aprovacao && v.aprovacao.status === 'pendente' ? ' · desconto em aprovação' : ''}</small></td>
+    <td>${esc(v.vendedorNome || '')}</td>
+    <td>${vstPill(v.status)}</td>
+    <td class="num">${brl(v.totais.total)}</td>
+    <td class="num">${brl(v.comissao.valor)}${v.comissao.pago ? `<br><small class="muted">paga ${brl(v.comissao.pago)}</small>` : v.comissaoAjuste ? '<br><small class="muted">ajustada</small>' : ''}</td>
+    <td><small>Criada ${dBR(fmtDataISO(v.datas.criadaEm))}${v.datas.quitadoEm ? `<br>Quitada ${dBR(v.datas.quitadoEm)}` : ''}</small></td>
+    <td><div class="acts"><button class="btn btn--sm btn--ghost" data-va="${esc(v.id)}">Abrir</button></div></td></tr>`).join('');
+}
+const fmtDataISO = iso => (iso ? new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }) : '');
+['#vaQ', '#vaSt', '#vaVend', '#vaMes'].forEach(id => $(id).addEventListener('input', renderVendasAdm));
+$('#vaReload').addEventListener('click', loadVendasAdm);
+$('#vaBody').addEventListener('click', e => { const b = e.target.closest('[data-va]'); if (b) abrirVendaAdm(b.dataset.va); });
+
+async function abrirVendaAdm(id) {
+  const r = await api(`/api/admin/comercial?r=vendas&id=${encodeURIComponent(id)}`);
+  if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
+  if (!r.ok) return toast(r.data.error || 'Erro ao abrir a venda.', 'err');
+  va.aberta = r.data;
+  renderVendaAdm();
+  $('#vaDrawer').hidden = false;
+  $('#vaBodyDet').scrollTop = 0;
+}
+function fecharVendaAdm() { $('#vaDrawer').hidden = true; va.aberta = null; }
+$$('[data-close-va]').forEach(el => el.addEventListener('click', fecharVendaAdm));
+
+function renderVendaAdm() {
+  const v = va.aberta, c = v.cliente || {}, f = v.frete || {}, aj = v.comissaoAjuste;
+  const calc = (v.resumo && v.resumo.totais && v.resumo.totais.comissao) || 0;
+  $('#vaMode').textContent = `Venda de ${v.vendedorNome || ''}`;
+  $('#vaTitle').textContent = c.nome || '(sem nome)';
+  $('#vaErr').textContent = '';
+  const opcoes = Object.keys(VSTN).filter(s => s !== v.status);
+  const PROXIMO = { rascunho: 'aguardando_sinal', aguardando_sinal: 'sinal_pago', sinal_pago: 'em_producao', em_producao: 'faturado', faturado: 'quitado' };
+  const sugerido = PROXIMO[v.status] || opcoes[0];
+  const d = v.datas || {};
+  const datas = [['Criada', fmtData(d.criadaEm)], ['Enviada', dBR(d.enviadaEm)], ['Sinal pago', dBR(d.sinalEm)], ['Em produção', dBR(d.producaoEm)], ['Faturada', dBR(d.faturadoEm)], ['Pagamento compensado', dBR(d.quitadoEm)], ['Cancelada', dBR(d.canceladoEm)], ['Devolvida', dBR(d.devolvidoEm)]].filter(x => x[1]);
+  $('#vaBodyDet').innerHTML = `
+    <div class="dsec">
+      <div class="dsec__head"><h4>Status</h4>${vstPill(v.status)}</div>
+      ${v.aprovacao && v.aprovacao.status === 'pendente' ? '<p class="banner banner--warn">Desconto aguardando aprovação. A venda só pode ser enviada depois que você decidir em Aprovações. <button type="button" class="btn btn--ghost btn--sm" data-go-aprov>Abrir Aprovações</button></p>' : ''}
+      ${v.motivo ? `<p class="hint">Motivo: ${esc(v.motivo)}</p>` : ''}
+      ${v.comissao.pago ? `<p class="hint">Comissão já paga ao vendedor: <b>${brl(v.comissao.pago)}</b>. Para estornar, use Cancelado ou Devolvido: o valor vira débito no próximo pagamento.</p>` : ''}
+      <div class="va-st">
+        <label class="field"><span>Mudar para</span><select id="vaNovo">${opcoes.map(s => `<option value="${s}" ${s === sugerido ? 'selected' : ''}>${esc(VSTN[s])}</option>`).join('')}</select></label>
+        <label class="field"><span id="vaDataLbl">Data</span><input type="date" id="vaData" value="${hojeLocal()}" max="${hojeLocal()}"></label>
+        <label class="field" id="vaMotivoBox"><span>Motivo</span><input type="text" id="vaMotivo" maxlength="300" placeholder="Obrigatório para cancelar ou devolver"></label>
+        <button type="button" class="btn btn--primary" id="vaMudar">Mudar status</button>
+      </div>
+      ${datas.length ? `<p class="hint">${datas.map(([k, x]) => `${k}: <b>${esc(x)}</b>`).join(' · ')}</p>` : ''}
+    </div>
+    <div class="dsec">
+      <h4>Cliente</h4>
+      <div class="grid2">
+        <label class="field"><span>Nome ou razão social</span><input type="text" id="vaNome" maxlength="120" value="${esc(c.nome || '')}"></label>
+        <label class="field"><span>CPF ou CNPJ</span><input type="text" id="vaDoc" maxlength="20" value="${esc(c.documento || '')}"></label>
+        <label class="field"><span>Telefone ou WhatsApp</span><input type="text" id="vaContato" maxlength="80" value="${esc(c.contato || '')}"></label>
+        <label class="field"><span>E-mail</span><input type="email" id="vaEmail" maxlength="120" value="${esc(c.email || '')}"></label>
+        <label class="field field--full"><span>Origem do lead</span><input type="text" id="vaOrigem" maxlength="120" value="${esc(v.origemLead || '')}"></label>
+      </div>
+    </div>
+    <div class="dsec">
+      <h4>Fórmulas</h4>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Fórmula</th><th class="num">Qtd</th><th class="num">Desconto</th><th class="num">Preço un.</th><th class="num">Produtos</th><th class="num">Comissão</th></tr></thead><tbody>
+        ${((v.resumo && v.resumo.linhas) || []).map(l => `<tr><td><b>${esc(l.codigo)}</b> ${esc(l.titulo || '')}</td><td class="num">${fmtInt(l.quantidade)}</td><td class="num">${l.descontoPct ? pct(l.descontoPct) : ''}</td><td class="num">${brl(l.precoUnit)}</td><td class="num">${brl(l.produtos)}</td><td class="num">${brl(l.comissaoValor)} <small class="muted">${pct(l.comissaoPct)}</small></td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="va-tot"><span>Produtos <b>${brl(v.totais.produtos)}</b></span><span>Rótulo, ANVISA e arte <b>${brl(v.totais.repasses)}</b></span><span>Frete <b>${brl(v.totais.frete || 0)}</b></span><span>Total ao cliente <b>${brl(v.totais.total)}</b></span></div>
+      ${v.status === 'rascunho' ? '<p class="hint">Rascunho: preços e comissão ainda podem mudar. Ficam congelados quando o vendedor envia.</p>' : ''}
+    </div>
+    <div class="dsec">
+      <h4>Frete e pagamento</h4>
+      <div class="grid2">
+        <label class="field"><span>Valor do frete</span><div class="affix affix--pre"><em>R$</em><input type="text" inputmode="decimal" id="vaFrete" value="${freteIn(f.valor)}"></div></label>
+        <label class="field"><span>Opção escolhida</span><input type="text" id="vaFreteDesc" maxlength="120" value="${esc(f.descricao || '')}"></label>
+        <label class="field"><span>Forma de pagamento</span><select id="vaForma">${Object.entries(VFORMA).map(([k, n]) => `<option value="${k}" ${k === v.formaPagamento ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label class="switch-row"><input type="checkbox" id="vaInterna" ${v.vendaInterna ? 'checked' : ''}><span class="switch"></span><span><b>Venda interna</b><small>Sem comissão e fora da base do bônus.</small></span></label>
+        <label class="field field--full"><span>Observação</span><textarea id="vaObs" rows="2" maxlength="400">${esc(v.observacao || '')}</textarea></label>
+      </div>
+    </div>
+    <div class="dsec">
+      <h4>Comissão do vendedor</h4>
+      <p class="hint">Calculada: <b>${brl(calc)}</b> · valendo agora: <b>${brl(v.comissao.valor)}</b>${v.comissao.pago ? ` · já paga: <b>${brl(v.comissao.pago)}</b>` : ''}</p>
+      <label class="switch-row"><input type="checkbox" id="vaAjOn" ${aj ? 'checked' : ''}><span class="switch"></span><span><b>Definir a comissão manualmente</b><small>Substitui o valor calculado desta venda. Desligue para voltar ao cálculo.</small></span></label>
+      <div class="grid2 mt" id="vaAjBox" ${aj ? '' : 'hidden'}>
+        <label class="field"><span>Comissão desta venda</span><div class="affix affix--pre"><em>R$</em><input type="text" inputmode="decimal" id="vaAjValor" value="${aj ? money(aj.valor) : ''}"></div></label>
+        <label class="field"><span>Motivo</span><input type="text" id="vaAjMotivo" maxlength="300" value="${esc(aj ? aj.motivo : '')}"></label>
+      </div>
+    </div>
+    <div class="dsec">
+      <h4>Histórico</h4>
+      <ul class="va-hist">${(v.historico || []).slice().reverse().map(h => `<li>${vstPill(h.status)} <small>${fmtData(h.em)} · ${esc(h.por && h.por.tipo === 'admin' ? 'Admin' : (h.por && h.por.nome) || '')}${h.data ? ' · compensado em ' + dBR(h.data) : ''}</small>${h.nota ? `<br><small>${esc(h.nota)}</small>` : ''}</li>`).join('')}</ul>
+    </div>`;
+  ajustarStatusForm();
+}
+function ajustarStatusForm() {
+  const novo = $('#vaNovo') && $('#vaNovo').value;
+  if (!novo) return;
+  $('#vaMotivoBox').hidden = !['cancelado', 'devolvido'].includes(novo);
+  $('#vaDataLbl').textContent = novo === 'quitado' ? 'Pagamento compensado em' : 'Data';
+}
+$('#vaBodyDet').addEventListener('change', e => {
+  if (e.target.id === 'vaNovo') ajustarStatusForm();
+  if (e.target.id === 'vaAjOn') $('#vaAjBox').hidden = !e.target.checked;
+});
+$('#vaBodyDet').addEventListener('click', async e => {
+  if (e.target.closest('[data-go-aprov]')) { fecharVendaAdm(); go('aprovacoes'); return; }
+  if (!e.target.closest('#vaMudar')) return;
+  const v = va.aberta, novo = $('#vaNovo').value, data = $('#vaData').value, motivo = $('#vaMotivo').value.trim();
+  if (novo === 'quitado' && !data) return toast('Informe a data em que o pagamento compensou.', 'err');
+  if (['cancelado', 'devolvido'].includes(novo) && motivo.length < 3) return toast('Informe o motivo.', 'err');
+  const ok = await modal({
+    title: `Mudar para "${VSTN[novo]}"?`,
+    html: novo === 'quitado' ? `<p>A comissão de <b>${brl(v.comissao.valor)}</b> fica liberada para pagamento, contando o pagamento compensado em <b>${dBR(data)}</b>.</p>`
+      : ['cancelado', 'devolvido'].includes(novo) ? `<p>A comissão desta venda deixa de valer.${v.comissao.pago ? ` O valor já pago (${brl(v.comissao.pago)}) vira débito e sai do próximo pagamento do vendedor.` : ''}</p>`
+      : '<p>O vendedor vê a mudança na lista de vendas dele.</p>',
+    ok: 'Mudar status', danger: ['cancelado', 'devolvido'].includes(novo),
+  });
+  if (!ok) return;
+  const r = await api(`/api/admin/comercial?r=vendas-status&id=${encodeURIComponent(v.id)}`, { method: 'POST', body: { status: novo, data, motivo } });
+  if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
+  if (!r.ok) return toast(r.data.error || 'Não foi possível mudar o status.', 'err');
+  va.aberta = r.data; renderVendaAdm(); $('#vaBodyDet').scrollTop = 0;
+  toast(`Status alterado para ${VSTN[r.data.status]}.`, 'ok');
+  loadVendasAdm();
+});
+$('#vaForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const v = va.aberta; if (!v) return;
+  const frete = $('#vaFrete').value.trim() ? dinheiro($('#vaFrete').value) : 0;
+  if (!Number.isFinite(frete) || frete < 0) { $('#vaErr').textContent = 'Valor de frete inválido.'; return; }
+  const body = {
+    cliente: { nome: $('#vaNome').value.trim(), documento: $('#vaDoc').value.trim(), contato: $('#vaContato').value.trim(), email: $('#vaEmail').value.trim() },
+    origemLead: $('#vaOrigem').value.trim(), formaPagamento: $('#vaForma').value, vendaInterna: $('#vaInterna').checked,
+    frete: { valor: frete, descricao: $('#vaFreteDesc').value.trim() }, observacao: $('#vaObs').value.trim(),
+  };
+  if ($('#vaAjOn').checked) {
+    const valor = dinheiro($('#vaAjValor').value);
+    if (!Number.isFinite(valor) || valor < 0) { $('#vaErr').textContent = 'Informe o valor da comissão.'; return; }
+    body.comissaoAjuste = { valor, motivo: $('#vaAjMotivo').value.trim() };
+  } else if (v.comissaoAjuste) body.comissaoAjuste = null;
+  const btn = $('#vaSalvar'); btn.disabled = true;
+  const r = await api(`/api/admin/comercial?r=vendas&id=${encodeURIComponent(v.id)}`, { method: 'PUT', body });
+  btn.disabled = false;
+  if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
+  if (!r.ok) { $('#vaErr').textContent = r.data.error || 'Não foi possível salvar.'; return; }
+  va.aberta = r.data; renderVendaAdm();
+  toast('Venda atualizada.', 'ok');
+  loadVendasAdm();
+});
+
+/* =========================================================
+   COMERCIAL · comissões (conta-corrente por vendedor)
+   ========================================================= */
+const SITU_CO = { prevista: 'Prevista', liberada: 'A pagar', paga: 'Paga', debito: 'Débito', anulada: 'Anulada' };
+function rotuloLanc(l) {
+  if (l.tipo === 'comissao') return `Comissão · ${l.cliente || 'venda'}${l.status && l.situacao !== 'liberada' && l.situacao !== 'paga' && l.status !== 'quitado' ? ` (${VSTN[l.status] || l.status})` : ''}`;
+  if (l.tipo === 'estorno') return `Estorno · ${l.cliente || 'venda'}${l.status ? ` (${VSTN[l.status] || l.status})` : ''}`;
+  if (l.tipo === 'bonus') return `Bônus de ${mesNome(l.competencia)} · ${pct(l.pp)} sobre ${brl(l.base)}`;
+  if (l.tipo === 'ajuste') return `Ajuste · ${l.motivo || ''}`;
+  return l.tipo;
+}
+const co = { lista: null, det: null };
+async function loadComissoes() {
+  if (co.det) return abrirComissoes(co.det.vendedor.id, $('#coData') && $('#coData').value);
+  $('#coBody').innerHTML = '<tr><td colspan="8" class="muted">Carregando…</td></tr>';
+  const r = await api('/api/admin/comercial?r=comissoes');
+  if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
+  if (!r.ok) { $('#coBody').innerHTML = `<tr><td colspan="8" class="err">${esc(r.data.error || 'Erro ao carregar.')}</td></tr>`; return; }
+  co.lista = r.data;
+  const vs = r.data.vendedores || [];
+  $('#coEmpty').hidden = vs.length > 0;
+  $('#coBody').innerHTML = vs.map(x => `<tr>
+    <td><b>${esc(x.nome)}</b>${x.ativo ? '' : ' <span class="pill pill--off">inativo</span>'}</td>
+    <td class="num">${brl(x.totais.prevista)}</td>
+    <td class="num"><b>${brl(x.totais.liberada)}</b></td>
+    <td class="num ${x.totais.debito ? 'neg' : ''}">${x.totais.debito ? brl(x.totais.debito) : ''}</td>
+    <td class="num">${brl(x.totais.paga)}</td>
+    <td>${x.proximo ? `${dBR(x.proximo.data)} · <b>${brl(x.proximo.valor)}</b><br><small class="muted">NF até ${dBR(x.proximo.prazoNF)}</small>` : '<span class="muted">nada agendado</span>'}</td>
+    <td class="num">${brl(x.mes.vendas)}${x.mes.bonusPrevisto ? `<br><small class="muted">bônus ${brl(x.mes.bonusPrevisto)}</small>` : ''}</td>
+    <td><div class="acts"><button class="btn btn--sm btn--ghost" data-co="${esc(x.vendedorId)}">Abrir</button></div></td></tr>`).join('');
+}
+$('#coReload').addEventListener('click', () => loadComissoes());
+$('#coBody').addEventListener('click', e => { const b = e.target.closest('[data-co]'); if (b) abrirComissoes(b.dataset.co); });
+
+async function abrirComissoes(vid, data) {
+  const r = await api(`/api/admin/comercial?r=comissoes&vendedor=${encodeURIComponent(vid)}${data ? '&data=' + encodeURIComponent(data) : ''}`);
+  if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
+  if (!r.ok) return toast(r.data.error || 'Erro ao abrir.', 'err');
+  co.det = r.data;
+  $('#coLista').hidden = true;
+  $('#coDet').hidden = false;
+  renderComissoes();
+}
+function fecharComissoes() { co.det = null; $('#coDet').hidden = true; $('#coLista').hidden = false; loadComissoes(); }
+function renderComissoes() {
+  const d = co.det, c = d.conta, t = c.totais, p = d.proposta;
+  const lanc = new Map(c.lancamentos.map(l => [l.id, l]));
+  const ultimo = d.pagamentos[0];
+  $('#coDet').innerHTML = `
+    <button class="btn btn--ghost btn--sm co-back" data-co-back>← Todos os vendedores</button>
+    <div class="card">
+      <h3>${esc(d.vendedor.nome)}</h3>
+      <div class="co-cards">
+        <div><span>A pagar</span><b>${brl(t.liberada)}</b><small>Liberada, ainda não paga.</small></div>
+        <div><span>Prevista</span><b>${brl(t.prevista)}</b><small>Vendas em andamento.</small></div>
+        <div><span>Débito</span><b class="${t.debito ? 'neg' : ''}">${brl(t.debito)}</b><small>Sai do próximo pagamento.</small></div>
+        <div><span>Já paga</span><b>${brl(t.paga)}</b><small>${d.pagamentos.length} ${d.pagamentos.length === 1 ? 'pagamento' : 'pagamentos'}.</small></div>
+      </div>
+      <p class="hint">Vendas quitadas em ${esc(mesNome(c.mes.mes))}: <b>${brl(c.mes.vendas)}</b> de ${brl(c.mes.meta)} da meta${c.mes.bonusPrevisto ? `. Bônus previsto: <b>${brl(c.mes.bonusPrevisto)}</b>` : ''}.</p>
+    </div>
+    <div class="card">
+      <h3>Registrar pagamento</h3>
+      <p class="muted">Entra tudo o que está liberado até a data escolhida. Débitos de estorno são descontados até zerar o pagamento; o que sobrar fica para o próximo.</p>
+      <div class="co-pay">
+        <label class="field"><span>Data do pagamento</span><input type="date" id="coData" value="${esc(p.data)}"></label>
+        <div class="field"><span>Nota fiscal até</span><b>${dBR(p.prazoNF)}</b></div>
+        <span></span>
+      </div>
+      <div class="table-wrap mt"><table class="table"><thead><tr><th>Lançamento</th><th>Data</th><th class="num">Valor</th></tr></thead><tbody>
+        ${p.itens.length ? p.itens.map(it => { const l = lanc.get(it.lancId) || { tipo: '' }; return `<tr><td>${esc(rotuloLanc(l))}</td><td>${dBR(l.data)}</td><td class="num ${it.valor < 0 ? 'neg' : ''}">${brl(it.valor)}</td></tr>`; }).join('') : '<tr><td colspan="3" class="muted">Nada liberado até essa data.</td></tr>'}
+      </tbody></table></div>
+      <div class="co-pay-tot"><span>Comissões <b>${brl(p.bruto)}</b></span><span>Débito descontado <b class="${p.compensado ? 'neg' : ''}">${p.compensado ? '- ' + brl(p.compensado) : brl(0)}</b></span><span class="co-big">A pagar <b>${brl(p.total)}</b></span>${p.debitoRestante > 0 ? `<span class="muted">Débito que continua: ${brl(p.debitoRestante)}</span>` : ''}</div>
+      <div class="grid2">
+        <label class="field"><span>Número da nota fiscal <em class="opt">opcional</em></span><input type="text" id="coNF" maxlength="40"></label>
+        <label class="field"><span>Observação <em class="opt">opcional</em></span><input type="text" id="coObs" maxlength="300" placeholder="Ex.: Pix enviado"></label>
+      </div>
+      <div class="mt"><button class="btn btn--primary" id="coPagar" ${p.total > 0 ? '' : 'disabled'}>Registrar pagamento de ${brl(p.total)}</button></div>
+    </div>
+    <div class="card">
+      <h3>Lançamentos</h3>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Data</th><th>Lançamento</th><th>Situação</th><th class="num">Valor</th><th class="num">Pago</th><th class="num">Em aberto</th><th>Pagar até</th></tr></thead><tbody>
+        ${c.lancamentos.length ? c.lancamentos.map(l => `<tr><td>${dBR(l.data) || '<span class="muted">em andamento</span>'}</td><td>${esc(rotuloLanc(l))}${l.vendaInterna ? ' <span class="st">interna</span>' : ''}</td><td>${esc(SITU_CO[l.situacao] || '')}</td>
+          <td class="num ${l.valor < 0 ? 'neg' : ''}">${brl(l.valor)}</td><td class="num">${l.pago ? brl(l.pago) : ''}</td><td class="num ${l.aberto < 0 ? 'neg' : ''}">${l.aberto ? brl(l.aberto) : ''}</td><td>${l.situacao === 'paga' || l.situacao === 'prevista' ? '' : dBR(l.dataPagamento)}</td></tr>`).join('') : '<tr><td colspan="7" class="muted">Nenhum lançamento ainda.</td></tr>'}
+      </tbody></table></div>
+    </div>
+    <div class="card">
+      <h3>Ajustes manuais</h3>
+      <p class="muted">Crédito (valor positivo) ou desconto (valor negativo) na conta do vendedor. Entra no pagamento seguindo o calendário, pela data de hoje.</p>
+      <div class="co-aj">
+        <label class="field"><span>Valor</span><div class="affix affix--pre"><em>R$</em><input type="text" inputmode="decimal" id="coAjValor" placeholder="-50,00 ou 120,00"></div></label>
+        <label class="field"><span>Motivo</span><input type="text" id="coAjMotivo" maxlength="300"></label>
+        <button class="btn btn--ghost" id="coAjAdd">Lançar ajuste</button>
+      </div>
+      ${d.ajustes.length ? `<div class="table-wrap mt"><table class="table"><thead><tr><th>Data</th><th>Motivo</th><th class="num">Valor</th><th class="c-act"></th></tr></thead><tbody>
+        ${d.ajustes.map(a => `<tr><td>${dBR(a.data)}</td><td>${esc(a.motivo)}</td><td class="num ${a.valor < 0 ? 'neg' : ''}">${brl(a.valor)}</td><td><div class="acts"><button class="icon-btn icon-btn--del" data-aj-del="${esc(a.id)}" title="Excluir ajuste">✕</button></div></td></tr>`).join('')}
+      </tbody></table></div>` : ''}
+    </div>
+    <div class="card">
+      <h3>Pagamentos registrados</h3>
+      ${d.pagamentos.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Data</th><th>Nota fiscal</th><th class="num">Pago</th><th class="num">Débito descontado</th><th>Observação</th><th>Registrado em</th><th class="c-act"></th></tr></thead><tbody>
+        ${d.pagamentos.map(pg => `<tr><td>${dBR(pg.data)}</td><td>${esc(pg.nf || '')}</td><td class="num"><b>${brl(pg.total)}</b></td><td class="num">${pg.compensado ? brl(pg.compensado) : ''}</td><td>${esc(pg.obs || '')}</td><td>${fmtData(pg.em)}</td>
+          <td>${ultimo && pg.id === ultimo.id ? `<button class="btn btn--sm btn--danger-ghost" data-pg-del="${esc(pg.id)}">Desfazer</button>` : ''}</td></tr>`).join('')}
+      </tbody></table></div><p class="hint">Só o último pagamento pode ser desfeito.</p>` : '<p class="muted">Nenhum pagamento registrado ainda.</p>'}
+    </div>`;
+}
+$('#coDet').addEventListener('change', e => { if (e.target.id === 'coData' && e.target.value) abrirComissoes(co.det.vendedor.id, e.target.value); });
+$('#coDet').addEventListener('click', async e => {
+  const d = co.det; if (!d) return;
+  const vid = d.vendedor.id;
+  if (e.target.closest('[data-co-back]')) return fecharComissoes();
+  if (e.target.closest('#coPagar')) {
+    const p = d.proposta;
+    const ok = await modal({ title: 'Registrar pagamento?', html: `<p>${esc(d.vendedor.nome)} recebe <b>${brl(p.total)}</b> no pagamento de ${dBR(p.data)}.${p.compensado ? ` Já descontado ${brl(p.compensado)} de débito.` : ''}</p><p class="help">Registre depois de fazer a transferência. Dá para desfazer o último pagamento.</p>`, ok: 'Registrar' });
+    if (!ok) return;
+    const r = await api('/api/admin/comercial?r=pagamentos', { method: 'POST', body: { vendedorId: vid, data: p.data, nf: $('#coNF').value.trim(), obs: $('#coObs').value.trim() } });
+    if (!r.ok) return toast(r.data.error || 'Não foi possível registrar.', 'err');
+    toast('Pagamento registrado.', 'ok');
+    return abrirComissoes(vid);
+  }
+  if (e.target.closest('#coAjAdd')) {
+    const valor = dinheiro($('#coAjValor').value), motivo = $('#coAjMotivo').value.trim();
+    if (!Number.isFinite(valor) || !valor) return toast('Informe um valor diferente de zero.', 'err');
+    if (motivo.length < 3) return toast('Explique o motivo do ajuste.', 'err');
+    const r = await api('/api/admin/comercial?r=ajustes', { method: 'POST', body: { vendedorId: vid, valor, motivo } });
+    if (!r.ok) return toast(r.data.error || 'Não foi possível lançar.', 'err');
+    toast('Ajuste lançado.', 'ok');
+    return abrirComissoes(vid, $('#coData').value);
+  }
+  const aj = e.target.closest('[data-aj-del]'), pg = e.target.closest('[data-pg-del]');
+  if (aj) {
+    if (!(await modal({ title: 'Excluir o ajuste?', html: '<p>O valor sai da conta do vendedor.</p>', ok: 'Excluir', danger: true }))) return;
+    const r = await api(`/api/admin/comercial?r=ajustes&vendedor=${encodeURIComponent(vid)}&id=${encodeURIComponent(aj.dataset.ajDel)}`, { method: 'DELETE' });
+    if (!r.ok) return toast(r.data.error || 'Não foi possível excluir.', 'err');
+    toast('Ajuste excluído.');
+    return abrirComissoes(vid, $('#coData').value);
+  }
+  if (pg) {
+    if (!(await modal({ title: 'Desfazer o último pagamento?', html: '<p>Os lançamentos desse pagamento voltam a ficar em aberto. Use só se o pagamento foi registrado por engano.</p>', ok: 'Desfazer', danger: true }))) return;
+    const r = await api(`/api/admin/comercial?r=pagamentos&vendedor=${encodeURIComponent(vid)}&id=${encodeURIComponent(pg.dataset.pgDel)}`, { method: 'DELETE' });
+    if (!r.ok) return toast(r.data.error || 'Não foi possível desfazer.', 'err');
+    toast('Pagamento desfeito.');
+    return abrirComissoes(vid);
+  }
 });
 
 /* =========================================================

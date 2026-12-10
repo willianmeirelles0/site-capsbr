@@ -6,6 +6,12 @@
    POST   ?r=propostas  { cliente, itens, justificativa } → cria
    PUT    ?r=propostas&id=..           → atualiza (mesmo link)
    DELETE ?r=propostas&id=..           → apaga uma proposta dele
+   GET    ?r=vendas[&id=..]            → vendas dele (com a comissão de cada uma)
+   POST   ?r=vendas     { cliente, itens, frete, ..., propostaId } → cria rascunho
+   PUT    ?r=vendas&id=..              → atualiza (itens só no rascunho)
+   POST   ?r=vendas-status&id=.. { acao: 'enviar'|'cancelar', motivo }
+   DELETE ?r=vendas&id=..              → apaga um rascunho
+   GET    ?r=comissoes                 → conta-corrente de comissões dele
 
    Nenhuma resposta daqui traz custo, fornecedor ou margem: os dados passam
    por visaoVendedor / resumoPedidoVendedor / propostaParaVendedor, que só
@@ -17,12 +23,22 @@ import { getProposta, saveProposta, deleteProposta, listPropostas } from '../_li
 import { audit, atorDe } from '../_lib/audit.js';
 import { custosDoSite } from '../_lib/preco.js';
 import { getCustos, getParams, analisarProduto, visaoVendedor, calcularPedido, resumoPedidoVendedor } from '../_lib/comercial.js';
-import { parseItensVendedor, montarPropostaVendedor, propostaParaVendedor, isDoVendedor } from '../_lib/propvendedor.js';
+import { parseItensVendedor, montarPropostaVendedor, propostaParaVendedor, isDoVendedor, linkLiberado } from '../_lib/propvendedor.js';
+import { getVenda, saveVenda, deleteVenda, listVendas, montarVenda, mudarStatus, vendaParaVendedor } from '../_lib/vendas.js';
+import { montarConta, getDadosComissao, contaParaVendedor, comissaoDaVenda, valorPagoDe, hojeSP } from '../_lib/comissoes.js';
 
 const rota = req => new URL(req.url).searchParams.get('r') || '';
 const idDe = req => new URL(req.url).searchParams.get('id') || '';
 const readBody = async req => { try { return await req.json(); } catch { return null; } };
 const dele = (doc, user) => isDoVendedor(doc) && doc.vendedorId === user.id;
+const minha = (venda, user) => !!venda && venda.vendedorId === user.id;
+const ator = user => ({ tipo: 'vendedor', id: user.id, nome: user.nome });
+const verVenda = v => vendaParaVendedor(v, { comissao: comissaoDaVenda(v) });
+
+async function contaDo(user) {
+  const [vendas, dados, params] = await Promise.all([listVendas(), getDadosComissao(user.id), getParams()]);
+  return montarConta({ vendas: vendas.filter(v => v.vendedorId === user.id), dados, params, hoje: hojeSP() });
+}
 
 async function base() {
   const [{ catalog }, custos, params] = await Promise.all([getCatalog(), getCustos(), getParams()]);
@@ -51,8 +67,41 @@ export const GET = vendedorOnly(async (req, { user }) => {
     const minhas = (await listPropostas()).filter(d => dele(d, user)).map(d => propostaParaVendedor(d));
     return json({ propostas: minhas });
   }
+  if (r === 'vendas') {
+    const id = idDe(req);
+    if (id) {
+      const v = await getVenda(id);
+      if (!minha(v, user)) return json({ error: 'Venda não encontrada.' }, 404);
+      return json(verVenda(v));
+    }
+    const vendas = (await listVendas()).filter(v => minha(v, user)).map(verVenda);
+    return json({ vendas });
+  }
+  if (r === 'comissoes') return json(contaParaVendedor(await contaDo(user)));
   return json({ error: 'Rota desconhecida.' }, 404);
 });
+
+async function salvarVenda(req, user, existing) {
+  const body = await readBody(req);
+  if (!body || typeof body !== 'object') return json({ error: 'JSON inválido.' }, 400);
+  if (existing && ['cancelado', 'devolvido', 'quitado', 'faturado'].includes(existing.status)) return json({ error: 'Esta venda não pode mais ser alterada.' }, 409);
+  let proposta = null;
+  if (!existing && body.propostaId) {
+    proposta = await getProposta(String(body.propostaId));
+    if (!proposta || !dele(proposta, user)) return json({ error: 'Proposta não encontrada.' }, 404);
+    if (!linkLiberado(proposta)) return json({ error: 'Essa proposta ainda está em aprovação.' }, 409);
+  }
+  const { catalog, custos, params } = await base();
+  // o vendedor não mexe na comissão nem em campos do Admin
+  delete body.comissaoAjuste;
+  // fora do rascunho ele vê o documento mascarado: o documento salvo não muda
+  if (existing && existing.status !== 'rascunho' && body.cliente && typeof body.cliente === 'object') body.cliente = { ...body.cliente, documento: existing.cliente.documento };
+  const res = montarVenda({ existing, body, ator: ator(user), catalog, custos, params, proposta });
+  if (res.error) return json({ error: res.error, calculo: res.calculo ? resumoPedidoVendedor(res.calculo) : undefined }, res.status || 422);
+  await saveVenda(res.doc);
+  await audit({ ator: atorDe(user), acao: existing ? 'venda.editar' : 'venda.criar', alvo: res.doc.id, detalhe: res.doc.aprovacao && res.doc.aprovacao.status === 'pendente' ? 'pedido de desconto' : (proposta ? `da proposta ${proposta.id}` : '') });
+  return json(verVenda(res.doc), existing ? 200 : 201);
+}
 
 async function salvar(req, user, existing) {
   const body = await readBody(req);
@@ -75,14 +124,36 @@ export const POST = vendedorOnly(async (req, { user }) => {
     let aprovados = [];
     const id = body && typeof body.id === 'string' ? body.id : '';
     if (id) { const doc = await getProposta(id); if (doc && dele(doc, user) && doc.aprovacao) aprovados = doc.aprovacao.aprovadas || []; }
+    const vid = body && typeof body.vendaId === 'string' ? body.vendaId : '';
+    if (vid) { const v = await getVenda(vid); if (minha(v, user) && v.aprovacao) aprovados = v.aprovacao.aprovadas || []; }
     const calc = calcularPedido({ produtos: catalog.products, site: catalog.site, custos, params, itens, aprovados });
     return json(resumoPedidoVendedor(calc));
   }
   if (r === 'propostas') return salvar(req, user, null);
+  if (r === 'vendas') return salvarVenda(req, user, null);
+  if (r === 'vendas-status') {
+    const v = await getVenda(idDe(req));
+    if (!minha(v, user)) return json({ error: 'Venda não encontrada.' }, 404);
+    const body = await readBody(req) || {};
+    const novo = body.acao === 'enviar' ? 'aguardando_sinal' : body.acao === 'cancelar' ? 'cancelado' : '';
+    if (!novo) return json({ error: 'Ação inválida.' }, 422);
+    const { catalog, custos, params } = await base();
+    const congelar = d => montarVenda({ existing: d, body: { itens: d.itens }, ator: ator(user), catalog, custos, params });
+    const res = mudarStatus(v, novo, { ator: ator(user), motivo: body.motivo, congelar, comissaoPaga: valorPagoDe(await getDadosComissao(user.id), `v:${v.id}`) });
+    if (res.error) return json({ error: res.error }, res.status || 409);
+    await saveVenda(res.doc);
+    await audit({ ator: atorDe(user), acao: `venda.status.${novo}`, alvo: v.id, detalhe: novo === 'cancelado' ? res.doc.motivo : '' });
+    return json(verVenda(res.doc));
+  }
   return json({ error: 'Rota desconhecida.' }, 404);
 }, { mutating: true });
 
 export const PUT = vendedorOnly(async (req, { user }) => {
+  if (rota(req) === 'vendas') {
+    const v = await getVenda(idDe(req));
+    if (!minha(v, user)) return json({ error: 'Venda não encontrada.' }, 404);
+    return salvarVenda(req, user, v);
+  }
   if (rota(req) !== 'propostas') return json({ error: 'Rota desconhecida.' }, 404);
   const doc = await getProposta(idDe(req));
   if (!doc || !dele(doc, user)) return json({ error: 'Proposta não encontrada.' }, 404);
@@ -90,6 +161,14 @@ export const PUT = vendedorOnly(async (req, { user }) => {
 }, { mutating: true });
 
 export const DELETE = vendedorOnly(async (req, { user }) => {
+  if (rota(req) === 'vendas') {
+    const v = await getVenda(idDe(req));
+    if (!minha(v, user)) return json({ error: 'Venda não encontrada.' }, 404);
+    if (v.status !== 'rascunho') return json({ error: 'Só rascunhos podem ser apagados. Para desistir de uma venda enviada, cancele.' }, 409);
+    await deleteVenda(v.id);
+    await audit({ ator: atorDe(user), acao: 'venda.excluir', alvo: v.id });
+    return json({ ok: true });
+  }
   if (rota(req) !== 'propostas') return json({ error: 'Rota desconhecida.' }, 404);
   const doc = await getProposta(idDe(req));
   if (!doc || !dele(doc, user)) return json({ error: 'Proposta não encontrada.' }, 404);

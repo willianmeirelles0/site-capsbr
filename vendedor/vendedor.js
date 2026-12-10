@@ -1,6 +1,7 @@
 /* CapsBR · área do vendedor
    Fase 1: entrar, sair, trocar senha.
-   Fase 2A: fórmulas com comissão, novo pedido (calculado no servidor) e propostas. */
+   Fase 2A: fórmulas com comissão, novo pedido (calculado no servidor) e propostas.
+   Fase 2B.1: vendas (rascunho, envio, cancelamento) e conta de comissões. */
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -94,6 +95,7 @@ function tab(name) {
   $$('#tabs button').forEach(b => b.classList.toggle('is-active', b.dataset.tab === name));
   $$('.vtab').forEach(v => { v.hidden = v.dataset.tab !== name; });
   if (name === 'propostas') loadPropostas();
+  if (name === 'vendas') loadVendas();
   window.scrollTo(0, 0);
 }
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) tab(b.dataset.tab); });
@@ -136,7 +138,8 @@ $('#flist').addEventListener('click', e => {
 });
 
 /* ---------- novo pedido ---------- */
-const ped = { id: null, itens: [], calc: null, timer: 0, seq: 0 };
+// modo 'proposta' (link para o cliente) ou 'venda' (registro da venda fechada)
+const ped = { modo: 'proposta', id: null, propLiberada: false, vendaId: null, venda: null, propostaId: null, travado: false, itens: [], calc: null, timer: 0, seq: 0 };
 const prodDe = cod => cat.produtos.find(p => p.codigo === cod);
 const faixasOk = p => p.faixas.filter(f => f.disponivel);
 function renderAddSelect() {
@@ -147,6 +150,7 @@ function renderAddSelect() {
 $('#pedAdd').addEventListener('change', e => { if (e.target.value) addItem(e.target.value); });
 function addItem(codigo, qtd) {
   const p = prodDe(codigo); if (!p) return;
+  if (ped.travado) limparPedido();
   if (ped.itens.some(i => i.codigo === codigo)) { if (qtd) ped.itens.find(i => i.codigo === codigo).quantidade = qtd; }
   else ped.itens.push({ codigo, quantidade: qtd || faixasOk(p)[0].qtd, descontoPct: 0, rotulo: p.rotulos[0] });
   renderPedido(); recalc();
@@ -154,7 +158,18 @@ function addItem(codigo, qtd) {
 function renderPedido() {
   $('#pedVazio').hidden = ped.itens.length > 0;
   $('#pedRes').hidden = !ped.itens.length;
-  $('#pedTitle').textContent = ped.id ? 'Editar proposta' : 'Novo pedido';
+  $('#pedTitle').textContent = ped.modo === 'venda'
+    ? (ped.travado ? `Venda enviada · ${STN[ped.venda.status] || ped.venda.status}` : ped.vendaId ? 'Venda em rascunho' : 'Nova venda')
+    : (ped.id ? 'Editar proposta' : 'Novo pedido');
+  if (ped.travado) {
+    // venda enviada: mostra as linhas congeladas, sem edição
+    $('#pedItens').innerHTML = ((ped.calc && ped.calc.linhas) || []).map(l => `<div class="pitem">
+      <div class="pitem__h"><div><b>${esc(l.titulo || l.codigo)}</b><small>${esc(l.codigo)} · ${nf(l.quantidade)} un. · rótulos ${nf(l.rotulo || 0)} un.${l.descontoPct ? ' · desconto ' + pct(l.descontoPct) : ''}</small></div></div>
+      <div class="pitem__c"><span>${nf(l.quantidade)} × ${brl(l.precoUnit)} = <b>${brl(l.produtos)}</b></span>
+        <span>Rótulos ${brl(l.rotuloImpresso)} · ANVISA ${brl(l.anvisa)} · Arte ${l.arte ? brl(l.arte) : 'cortesia'}</span>
+        <span>Comissão ${tag(l)} <b>${brl(l.comissaoValor)}</b></span></div></div>`).join('');
+    return;
+  }
   $('#pedItens').innerHTML = ped.itens.map((it, i) => {
     const p = prodDe(it.codigo);
     if (!p) return `<div class="pitem"><b>${esc(it.codigo)}</b> <span class="err">não está mais disponível</span> <button class="icon-btn icon-btn--del" data-rm="${i}">✕</button></div>`;
@@ -195,10 +210,12 @@ $('#pedItens').addEventListener('input', e => {
 });
 function recalc(redraw = true) {
   clearTimeout(ped.timer);
+  if (ped.travado) return;
   ped.timer = setTimeout(async () => {
     const seq = ++ped.seq;
     if (!ped.itens.length) { ped.calc = null; renderPedido(); return; }
-    const r = await api('/api/vendedor/app?r=calcular', { method: 'POST', body: { id: ped.id, itens: ped.itens } }).catch(() => ({ ok: false, data: {} }));
+    const corpo = ped.modo === 'venda' ? { id: ped.propostaId, vendaId: ped.vendaId, itens: ped.itens } : { id: ped.id, itens: ped.itens };
+    const r = await api('/api/vendedor/app?r=calcular', { method: 'POST', body: corpo }).catch(() => ({ ok: false, data: {} }));
     if (seq !== ped.seq) return;
     if (sessaoExpirou(r)) return;
     if (!r.ok) return showErr($('#pedErr'), r.data.error || 'Não foi possível calcular.');
@@ -212,18 +229,50 @@ function recalc(redraw = true) {
 }
 function renderResumo() {
   const c = ped.calc; if (!c) return;
+  const venda = ped.modo === 'venda';
+  const interna = venda && $('#vdInterna').checked;
   $('#totProd').textContent = brl(c.totais.produtos);
   $('#totRep').textContent = brl(c.totais.repasses);
-  $('#totTot').textContent = brl(c.totais.total);
-  $('#totCom').textContent = brl(c.totais.comissao);
+  $('#totTot').textContent = brl(c.totais.produtos + c.totais.repasses + (venda ? freteVal() : 0));
+  $('#totCom').textContent = brl(interna ? 0 : c.totais.comissao);
   $('#pedAprov').hidden = !c.precisaAprovacao;
   showErr($('#pedErr'), c.erros && c.erros.length ? c.erros.join(' ') : '');
   $('#pedSalvar').disabled = !!(c.erros && c.erros.length);
+  $('#pedSalvar').textContent = venda ? (ped.travado ? 'Salvar alterações' : 'Salvar rascunho') : 'Salvar proposta';
+}
+const INTRO_PROP = $('#pedIntro').textContent;
+const INTRO_VENDA = 'Monte o pedido com o que o cliente fechou, preencha os dados da venda e salve como rascunho. Quando estiver tudo certo, envie para a CapsBR. No envio, preços e comissão ficam congelados.';
+function aplicarModo() {
+  const v = ped.modo === 'venda';
+  $('#pedClienteBox').hidden = v;
+  $('#vendaBox').hidden = !v;
+  $('#pedTravado').hidden = !ped.travado;
+  $('#pedAddBox').hidden = !!ped.travado;
+  $('#pedVenda').hidden = v;
+  if (v) $('#pedLink').hidden = true;
+  $('#pedIntro').textContent = v ? INTRO_VENDA : INTRO_PROP;
+  $('#totTotNota').textContent = v ? 'Com o frete' : 'Frete não incluso';
+  $('#vdInterna').disabled = !!ped.travado;
+  $('#vdDoc').disabled = !!ped.travado;
+  $('#pedAprov .banner').textContent = v
+    ? 'Há desconto acima do automático. Ao salvar, a venda vai para aprovação e só pode ser enviada depois que a CapsBR aprovar.'
+    : 'Há desconto acima do automático. Ao salvar, a proposta vai para aprovação e o link só abre para o cliente depois que a CapsBR aprovar.';
+  if (!v) { $('#pedPend').hidden = true; $('#pedEnviar').hidden = true; }
+}
+function preencherVenda(c = {}, v = {}) {
+  $('#vdNome').value = c.nome || ''; $('#vdDoc').value = c.documento || '';
+  $('#vdContato').value = c.contato || ''; $('#vdEmail').value = c.email || '';
+  $('#vdOrigem').value = v.origemLead || ''; $('#vdForma').value = v.formaPagamento || 'pix';
+  $('#vdFrete').value = v.frete && v.frete.valor ? String(v.frete.valor).replace('.', ',') : '';
+  $('#vdFreteDesc').value = (v.frete && v.frete.descricao) || '';
+  $('#vdObs').value = v.observacao || ''; $('#vdInterna').checked = !!v.vendaInterna;
 }
 function limparPedido() {
-  Object.assign(ped, { id: null, itens: [], calc: null });
+  Object.assign(ped, { modo: 'proposta', id: null, propLiberada: false, vendaId: null, venda: null, propostaId: null, travado: false, itens: [], calc: null });
   $('#pedCliente').value = ''; $('#pedJust').value = '';
+  preencherVenda();
   $('#pedLink').hidden = true; showErr($('#pedErr'), '');
+  aplicarModo();
   renderPedido();
 }
 $('#pedLimpar').addEventListener('click', limparPedido);
@@ -249,6 +298,7 @@ document.addEventListener('click', async e => {
 });
 
 $('#pedSalvar').addEventListener('click', async () => {
+  if (ped.modo === 'venda') { if (await salvarVenda()) toast(ped.travado ? 'Venda atualizada.' : 'Rascunho da venda salvo.', 'ok'); return; }
   const body = { cliente: $('#pedCliente').value.trim(), itens: ped.itens, justificativa: $('#pedJust').value.trim() };
   const btn = $('#pedSalvar'); btn.disabled = true; btn.textContent = 'Salvando…';
   const r = ped.id
@@ -258,7 +308,7 @@ $('#pedSalvar').addEventListener('click', async () => {
   if (sessaoExpirou(r)) return;
   if (!r.ok) return showErr($('#pedErr'), r.data.error || 'Não foi possível salvar.');
   showErr($('#pedErr'), '');
-  ped.id = r.data.id;
+  ped.id = r.data.id; ped.propLiberada = !!r.data.linkLiberado;
   renderPedido();
   mostrarLink(r.data);
   toast('Proposta salva.', 'ok');
@@ -286,6 +336,7 @@ async function loadPropostas() {
     <td class="num">${p.totais ? brl(p.totais.comissao) : ''}</td>
     <td>${p.atualizadoEm ? new Date(p.atualizadoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''}</td>
     <td><div class="acts">
+      ${p.linkLiberado ? `<button class="btn btn--sm btn--ghost" data-vender="${esc(p.id)}" title="O cliente fechou: registrar a venda">Registrar venda</button>` : ''}
       ${p.linkLiberado ? `<button class="icon-btn" data-copy="${esc(linkDe(p.id))}" title="Copiar link">⎘</button><a class="icon-btn" href="${esc(linkDe(p.id))}" target="_blank" rel="noopener" title="Abrir">↗</a>` : ''}
       <button class="icon-btn" data-ed="${esc(p.id)}" title="Editar">✎</button>
       <button class="icon-btn icon-btn--del" data-del="${esc(p.id)}" title="Excluir">🗑</button>
@@ -293,12 +344,18 @@ async function loadPropostas() {
 }
 $('#propReload').addEventListener('click', loadPropostas);
 $('#propBody').addEventListener('click', async e => {
-  const ed = e.target.closest('[data-ed]'), del = e.target.closest('[data-del]');
-  if (ed) {
+  const ed = e.target.closest('[data-ed]'), del = e.target.closest('[data-del]'), vend = e.target.closest('[data-vender]');
+  if (vend) {
+    const r = await api(`/api/vendedor/app?r=propostas&id=${encodeURIComponent(vend.dataset.vender)}`);
+    if (sessaoExpirou(r)) return;
+    if (!r.ok) return toast(r.data.error || 'Erro ao abrir.', 'err');
+    abrirVenda(null, r.data);
+  } else if (ed) {
     const r = await api(`/api/vendedor/app?r=propostas&id=${encodeURIComponent(ed.dataset.ed)}`);
     if (sessaoExpirou(r)) return;
     if (!r.ok) return toast(r.data.error || 'Erro ao abrir.', 'err');
-    Object.assign(ped, { id: r.data.id, itens: r.data.itens.map(i => ({ ...i })), calc: null });
+    limparPedido();
+    Object.assign(ped, { id: r.data.id, propLiberada: !!r.data.linkLiberado, itens: r.data.itens.map(i => ({ ...i })), calc: null });
     $('#pedCliente').value = r.data.cliente || '';
     $('#pedJust').value = (r.data.aprovacao && r.data.aprovacao.justificativa) || '';
     $('#pedLink').hidden = true;
@@ -313,6 +370,232 @@ $('#propBody').addEventListener('click', async e => {
     if (ped.id === del.dataset.del) limparPedido();
     toast('Proposta excluída.');
     loadPropostas();
+  }
+});
+
+/* ---------- vendas ---------- */
+const STN = { rascunho: 'Rascunho', aguardando_sinal: 'Aguardando sinal', sinal_pago: 'Sinal pago', em_producao: 'Em produção', faturado: 'Faturado', quitado: 'Quitado', cancelado: 'Cancelada', devolvido: 'Devolvida' };
+const FORMA = { pix: 'Pix', cartao: 'Cartão', boleto: 'Boleto', transferencia: 'Transferência', outro: 'Outro' };
+const SIT = { prevista: 'Prevista', liberada: 'A receber', paga: 'Paga', debito: 'Débito', anulada: 'Anulada' };
+const EDITAVEL = ['rascunho', 'aguardando_sinal', 'sinal_pago', 'em_producao'];
+const stPill = s => `<span class="st st--${esc(s)}">${esc(STN[s] || s)}</span>`;
+const dBR = s => (s ? String(s).slice(0, 10).split('-').reverse().join('/') : '');
+const dhBR = iso => (iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '');
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const mesNome = m => (m ? `${MESES[Number(m.slice(5, 7)) - 1]} de ${m.slice(0, 4)}` : '');
+function freteVal() {
+  let s = String($('#vdFrete').value || '').replace(/[^\d,.]/g, '');
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+}
+$('#vdFrete').addEventListener('input', renderResumo);
+$('#vdInterna').addEventListener('change', renderResumo);
+
+/** abre o montador no modo venda: venda existente, proposta de origem ou do zero */
+function abrirVenda(doc, prop) {
+  limparPedido();
+  const origem = doc || prop;
+  Object.assign(ped, {
+    modo: 'venda', vendaId: doc ? doc.id : null, venda: doc || null,
+    propostaId: doc ? doc.propostaId : (prop && prop.id) || null,
+    travado: !!doc && doc.status !== 'rascunho',
+    itens: origem && origem.itens ? origem.itens.map(i => ({ ...i })) : [],
+  });
+  if (doc) preencherVenda(doc.cliente, doc);
+  else preencherVenda({ nome: (prop && prop.cliente) || '' });
+  $('#pedJust').value = (origem && origem.aprovacao && origem.aprovacao.justificativa) || '';
+  if (ped.travado) ped.calc = { linhas: doc.linhas, totais: doc.totais, erros: [], precisaAprovacao: false };
+  aplicarModo();
+  tab('pedido');
+  renderPedido();
+  if (ped.travado) renderResumo(); else recalc();
+  mostrarPend(doc);
+}
+$('#pedVenda').addEventListener('click', () => {
+  // o pedido montado vira uma venda; uma proposta já aprovada leva os descontos aprovados
+  const prop = { id: ped.id && ped.propLiberada ? ped.id : null, cliente: $('#pedCliente').value.trim(), itens: ped.itens, aprovacao: { justificativa: $('#pedJust').value } };
+  abrirVenda(null, prop);
+});
+
+function corpoVenda() {
+  const b = {
+    cliente: { nome: $('#vdNome').value.trim(), documento: $('#vdDoc').value.trim(), contato: $('#vdContato').value.trim(), email: $('#vdEmail').value.trim() },
+    origemLead: $('#vdOrigem').value.trim(), formaPagamento: $('#vdForma').value,
+    frete: { valor: freteVal(), descricao: $('#vdFreteDesc').value.trim() },
+    observacao: $('#vdObs').value.trim(),
+  };
+  if (!ped.travado) { b.itens = ped.itens; b.justificativa = $('#pedJust').value.trim(); b.vendaInterna = $('#vdInterna').checked; }
+  if (!ped.vendaId && ped.propostaId) b.propostaId = ped.propostaId;
+  return b;
+}
+async function salvarVenda() {
+  if (!$('#vdNome').value.trim()) { showErr($('#pedErr'), 'Informe o nome ou a razão social do cliente.'); $('#vdNome').focus(); return null; }
+  const btn = $('#pedSalvar'); btn.disabled = true;
+  const url = ped.vendaId ? `/api/vendedor/app?r=vendas&id=${encodeURIComponent(ped.vendaId)}` : '/api/vendedor/app?r=vendas';
+  const r = await api(url, { method: ped.vendaId ? 'PUT' : 'POST', body: corpoVenda() }).catch(() => ({ ok: false, data: {} }));
+  btn.disabled = false;
+  if (sessaoExpirou(r)) return null;
+  if (!r.ok) { showErr($('#pedErr'), r.data.error || 'Não foi possível salvar a venda.'); return null; }
+  showErr($('#pedErr'), '');
+  ped.vendaId = r.data.id; ped.venda = r.data;
+  renderPedido(); renderResumo();
+  mostrarPend(r.data);
+  return r.data;
+}
+function mostrarPend(doc) {
+  const box = $('#pedPend'), env = $('#pedEnviar');
+  if (ped.modo !== 'venda' || !doc || doc.status !== 'rascunho') { box.hidden = true; env.hidden = true; return; }
+  env.hidden = false; box.hidden = false;
+  box.innerHTML = doc.pendencias.length
+    ? `<p class="banner banner--warn">Rascunho salvo. Para enviar à CapsBR, falta:</p><ul>${doc.pendencias.map(p => `<li>${esc(p)}</li>`).join('')}</ul>`
+    : '<p class="banner banner--info">Rascunho salvo e completo. Confira e envie para a CapsBR. Depois do envio, fórmulas, quantidades e descontos não mudam mais.</p>';
+}
+async function acaoVenda(id, acao, motivo) {
+  const r = await api(`/api/vendedor/app?r=vendas-status&id=${encodeURIComponent(id)}`, { method: 'POST', body: { acao, motivo } }).catch(() => ({ ok: false, data: {} }));
+  if (sessaoExpirou(r)) return null;
+  if (!r.ok) { toast(r.data.error || 'Não foi possível concluir.', 'err'); return null; }
+  return r.data;
+}
+$('#pedEnviar').addEventListener('click', async () => {
+  const doc = await salvarVenda(); if (!doc) return;
+  if (doc.pendencias.length) return toast('Complete o que falta antes de enviar.', 'err');
+  if (!confirm('Enviar a venda para a CapsBR? Depois do envio, fórmulas, quantidades e descontos não mudam mais.')) return;
+  const v = await acaoVenda(doc.id, 'enviar'); if (!v) return;
+  toast('Venda enviada para a CapsBR.', 'ok');
+  limparPedido();
+  vs.aberta = v.id;
+  tab('vendas');
+});
+
+const vs = { vendas: [], conta: null, aberta: null };
+async function loadVendas() {
+  const [a, b] = await Promise.all([api('/api/vendedor/app?r=vendas'), api('/api/vendedor/app?r=comissoes')].map(p => p.catch(() => ({ ok: false, data: {} }))));
+  if (sessaoExpirou(a) || sessaoExpirou(b)) return;
+  if (!a.ok || !b.ok) { $('#vSum').innerHTML = `<p class="err">${esc(a.data.error || b.data.error || 'Erro ao carregar.')}</p>`; return; }
+  vs.vendas = a.data.vendas || []; vs.conta = b.data;
+  renderConta(); renderVendas(); renderDetalhe();
+}
+$('#vReload').addEventListener('click', loadVendas);
+$('#vNova').addEventListener('click', () => abrirVenda(null, null));
+
+function renderConta() {
+  const c = vs.conta, t = c.totais, m = c.mes, px = c.proximo;
+  const pctMeta = Math.min(100, m.meta ? (m.vendas / m.meta) * 100 : 0);
+  $('#vSum').innerHTML = `
+    <div class="is-main"><span>A receber</span><b>${brl(t.liberada)}</b><small>Liberada, aguardando o dia do pagamento.</small></div>
+    <div><span>Próximo pagamento</span><b>${px ? brl(px.valor) : brl(0)}</b><small>${px ? `Em ${dBR(px.data)}. Nota fiscal até ${dBR(px.prazoNF)}.` : 'Nada agendado por enquanto.'}</small></div>
+    <div><span>Prevista</span><b>${brl(t.prevista)}</b><small>Vendas em andamento. Libera quando o pagamento do cliente compensar.</small></div>
+    <div><span>Já recebida</span><b>${brl(t.paga)}</b><small>Soma de todos os pagamentos.</small></div>
+    ${t.debito > 0 ? `<div class="is-neg"><span>Débito</span><b>${brl(t.debito)}</b><small>Estornos ou ajustes negativos. Sai do próximo pagamento.</small></div>` : ''}
+    <div><span>Vendas de ${esc(mesNome(m.mes))}</span><b>${brl(m.vendas)}</b><div class="vbar"><i style="width:${pctMeta.toFixed(1)}%"></i></div>
+      <small>${m.bonusPrevisto > 0 ? `Meta batida! Bônus previsto: ${brl(m.bonusPrevisto)}.` : `Faltam ${brl(m.falta)} para o bônus de ${pct(m.pp)} sobre o mês (meta ${brl(m.meta)}).`} Conta o valor dos produtos das vendas quitadas no mês.</small></div>`;
+  $('#vLanc').innerHTML = c.lancamentos.length ? c.lancamentos.map(l => `<tr>
+    <td>${dBR(l.data) || '<span class="muted">em andamento</span>'}</td>
+    <td>${esc(rotuloLanc(l))}</td>
+    <td>${esc(SIT[l.situacao] || l.situacao || '')}</td>
+    <td class="num ${l.valor < 0 ? 'neg' : ''}">${brl(l.valor)}</td>
+    <td class="num">${l.pago ? brl(l.pago) : ''}</td>
+    <td>${l.situacao === 'paga' ? 'Pago' : l.dataPagamento ? 'Até ' + dBR(l.dataPagamento) : ''}</td></tr>`).join('') : '<tr><td colspan="6" class="muted">Nenhum lançamento ainda.</td></tr>';
+}
+function rotuloLanc(l) {
+  if (l.tipo === 'comissao') return `Comissão · ${l.cliente || 'venda'}${l.situacao === 'anulada' ? ` (${STN[l.status] || l.status})` : ''}`;
+  if (l.tipo === 'estorno') return `Estorno · ${l.cliente || 'venda'}${l.status ? ` (${STN[l.status] || l.status})` : ''}`;
+  if (l.tipo === 'bonus') return `Bônus de ${mesNome(l.competencia)} · ${pct(l.pp)} sobre ${brl(l.base)}`;
+  if (l.tipo === 'ajuste') return `Ajuste · ${l.motivo || ''}`;
+  return l.tipo;
+}
+const lancDaVenda = id => vs.conta && vs.conta.lancamentos.find(l => l.id === `v:${id}`);
+const ENCERRADA = s => s === 'cancelado' || s === 'devolvido';
+function comissaoTxt(v) {
+  if (v.vendaInterna) return '<small class="muted">venda interna</small>';
+  const l = lancDaVenda(v.id);
+  if (ENCERRADA(v.status) && !(l && l.pago)) return '<small class="muted">sem comissão</small>';
+  const sit = v.status === 'rascunho' ? 'se fechar' : l ? SIT[l.situacao] : (['cancelado', 'devolvido'].includes(v.status) ? 'sem comissão' : '');
+  return `${brl(v.totais.comissao)}${sit ? `<br><small class="muted">${esc(sit)}</small>` : ''}`;
+}
+function renderVendas() {
+  $('#vEmpty').hidden = vs.vendas.length > 0;
+  $('#vBody').innerHTML = vs.vendas.map(v => `<tr data-id="${esc(v.id)}">
+    <td><b>${esc(v.cliente.nome || '(sem nome)')}</b><br><small class="muted">${v.itens.length} ${v.itens.length === 1 ? 'fórmula' : 'fórmulas'}</small></td>
+    <td>${stPill(v.status)}${v.aprovacao && v.aprovacao.status === 'pendente' ? '<br><small class="muted">desconto em aprovação</small>' : v.aprovacao && v.aprovacao.status === 'recusada' ? '<br><small class="err">desconto recusado</small>' : ''}</td>
+    <td class="num">${brl(v.totais.total)}</td>
+    <td class="num">${comissaoTxt(v)}</td>
+    <td>${dhBR(v.datas.atualizadaEm)}</td>
+    <td><div class="acts"><button class="btn btn--sm btn--ghost" data-ver="${esc(v.id)}">Ver</button></div></td></tr>`).join('');
+}
+$('#vBody').addEventListener('click', e => {
+  const b = e.target.closest('[data-ver]'); if (!b) return;
+  vs.aberta = b.dataset.ver; renderDetalhe();
+  $('#vDet').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+function renderDetalhe() {
+  const box = $('#vDet'), v = vs.vendas.find(x => x.id === vs.aberta);
+  if (!v) { box.hidden = true; vs.aberta = null; return; }
+  box.hidden = false;
+  const a = v.aprovacao, l = lancDaVenda(v.id), d = v.datas || {};
+  const datas = [['Criada', d.criadaEm && dhBR(d.criadaEm)], ['Enviada', dBR(d.enviadaEm)], ['Sinal pago', dBR(d.sinalEm)], ['Em produção', dBR(d.producaoEm)], ['Faturada', dBR(d.faturadoEm)], ['Pagamento compensado', dBR(d.quitadoEm)], ['Cancelada', dBR(d.canceladoEm)], ['Devolvida', dBR(d.devolvidoEm)]].filter(x => x[1]);
+  box.innerHTML = `
+    <div class="vdet__head"><div><h3>${esc(v.cliente.nome || '(sem nome)')}</h3><div>${stPill(v.status)}${v.vendaInterna ? ' <span class="st">Venda interna</span>' : ''}</div></div>
+      <button class="icon-btn" data-vx title="Fechar">✕</button></div>
+    ${a && a.status === 'pendente' ? '<p class="banner banner--warn mt">Desconto aguardando aprovação da CapsBR.</p>' : ''}
+    ${a && a.status === 'recusada' ? `<p class="banner banner--error mt">Desconto recusado.${a.nota ? ' CapsBR: ' + esc(a.nota) : ''} Edite a venda e ajuste o desconto.</p>` : ''}
+    ${a && a.status === 'aprovada' && a.nota ? `<p class="banner banner--info mt">Desconto aprovado. CapsBR: ${esc(a.nota)}</p>` : ''}
+    ${v.motivo ? `<p class="banner banner--info mt">Motivo: ${esc(v.motivo)}</p>` : ''}
+    ${v.pendencias.length ? `<div class="ped-pend"><p class="banner banner--warn">Para enviar, falta:</p><ul>${v.pendencias.map(p => `<li>${esc(p)}</li>`).join('')}</ul></div>` : ''}
+    <dl class="vdet__grid">
+      <div><dt>CPF ou CNPJ</dt><dd>${esc(v.cliente.documento || 'não informado')}</dd></div>
+      <div><dt>Contato</dt><dd>${esc([v.cliente.contato, v.cliente.email].filter(Boolean).join(' · ') || 'não informado')}</dd></div>
+      <div><dt>Origem do lead</dt><dd>${esc(v.origemLead || 'não informada')}</dd></div>
+      <div><dt>Forma de pagamento</dt><dd>${esc(FORMA[v.formaPagamento] || v.formaPagamento || '')}</dd></div>
+      <div><dt>Frete</dt><dd>${v.frete && v.frete.valor ? `${brl(v.frete.valor)}${v.frete.descricao ? ' · ' + esc(v.frete.descricao) : ''}` : 'não informado'}</dd></div>
+      ${v.observacao ? `<div><dt>Observação</dt><dd>${esc(v.observacao)}</dd></div>` : ''}
+    </dl>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Fórmula</th><th class="num">Qtd</th><th class="num">Desconto</th><th class="num">Produtos</th><th class="num">Comissão</th></tr></thead><tbody>
+      ${v.linhas.map(x => `<tr><td><b>${esc(x.codigo)}</b> ${esc(x.titulo || '')}</td><td class="num">${nf(x.quantidade)}</td><td class="num">${x.descontoPct ? pct(x.descontoPct) : ''}</td><td class="num">${brl(x.produtos)}</td><td class="num">${brl(x.comissaoValor)}</td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="ped-tot mt">
+      <div><span>Produtos</span><b>${brl(v.totais.produtos)}</b></div>
+      <div><span>Rótulo, ANVISA, arte e frete</span><b>${brl(v.totais.repasses + (v.totais.frete || 0))}</b></div>
+      <div><span>Total para o cliente</span><b>${brl(v.totais.total)}</b></div>
+      <div class="ped-com"><span>Sua comissão</span><b>${brl(ENCERRADA(v.status) && !(l && l.pago) ? 0 : v.totais.comissao)}</b><small>${v.vendaInterna ? 'Venda interna: sem comissão.' : ENCERRADA(v.status) ? (l && l.pago ? 'Já paga: o valor volta como estorno no próximo pagamento.' : `Venda ${STN[v.status].toLowerCase()}: sem comissão.`) : l ? `${esc(SIT[l.situacao] || '')}${l.dataPagamento && l.situacao !== 'paga' && l.situacao !== 'prevista' ? ', até ' + dBR(l.dataPagamento) : ''}` : v.status === 'rascunho' ? 'Prevista se a venda fechar.' : ''}</small></div>
+    </div>
+    ${datas.length ? `<p class="hint">${datas.map(([k, x]) => `${k}: <b>${esc(x)}</b>`).join(' · ')}</p>` : ''}
+    <h4 class="vsub mt">Histórico</h4>
+    <ul class="vhist">${v.historico.slice().reverse().map(h => `<li>${stPill(h.status)} <small>${dhBR(h.em)} · ${esc(h.quem)}</small>${h.nota ? `<br><small>${esc(h.nota)}</small>` : ''}</li>`).join('')}</ul>
+    <div class="ped-acts">
+      ${EDITAVEL.includes(v.status) ? `<button class="btn btn--ghost btn--sm" data-va="editar">${v.status === 'rascunho' ? 'Editar' : 'Corrigir cliente ou frete'}</button>` : ''}
+      ${v.status === 'rascunho' ? `<button class="btn btn--primary btn--sm" data-va="enviar" ${v.pendencias.length ? 'disabled' : ''}>Enviar para a CapsBR</button>` : ''}
+      ${['rascunho', 'aguardando_sinal'].includes(v.status) ? '<button class="btn btn--danger-ghost btn--sm" data-va="cancelar">Cancelar venda</button>' : ''}
+      ${v.status === 'rascunho' ? '<button class="btn btn--danger-ghost btn--sm" data-va="apagar">Apagar rascunho</button>' : ''}
+    </div>`;
+}
+$('#vDet').addEventListener('click', async e => {
+  if (e.target.closest('[data-vx]')) { vs.aberta = null; renderDetalhe(); return; }
+  const b = e.target.closest('[data-va]'); if (!b) return;
+  const v = vs.vendas.find(x => x.id === vs.aberta); if (!v) return;
+  const acao = b.dataset.va;
+  if (acao === 'editar') {
+    const r = await api(`/api/vendedor/app?r=vendas&id=${encodeURIComponent(v.id)}`);
+    if (sessaoExpirou(r)) return;
+    if (!r.ok) return toast(r.data.error || 'Erro ao abrir.', 'err');
+    return abrirVenda(r.data, null);
+  }
+  if (acao === 'enviar') {
+    if (!confirm('Enviar a venda para a CapsBR? Depois do envio, fórmulas, quantidades e descontos não mudam mais.')) return;
+    if (await acaoVenda(v.id, 'enviar')) { toast('Venda enviada para a CapsBR.', 'ok'); loadVendas(); }
+  } else if (acao === 'cancelar') {
+    const motivo = prompt('Por que a venda foi cancelada?');
+    if (motivo === null) return;
+    if (motivo.trim().length < 3) return toast('Informe o motivo do cancelamento.', 'err');
+    if (await acaoVenda(v.id, 'cancelar', motivo.trim())) { toast('Venda cancelada.'); loadVendas(); }
+  } else if (acao === 'apagar') {
+    if (!confirm('Apagar este rascunho de venda?')) return;
+    const r = await api(`/api/vendedor/app?r=vendas&id=${encodeURIComponent(v.id)}`, { method: 'DELETE' });
+    if (sessaoExpirou(r)) return;
+    if (!r.ok) return toast(r.data.error || 'Erro ao apagar.', 'err');
+    if (ped.vendaId === v.id) limparPedido();
+    vs.aberta = null; toast('Rascunho apagado.'); loadVendas();
   }
 });
 

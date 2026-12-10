@@ -40,6 +40,7 @@
     <button data-tab="formulas" class="is-active">Fórmulas e comissões</button>
     <button data-tab="pedido">Novo pedido</button>
     <button data-tab="propostas">Minhas propostas</button>
+    <button data-tab="vendas">Minhas vendas</button>
     <button data-tab="conta">Minha conta</button>
   </nav>
 
@@ -63,14 +64,36 @@
     <!-- NOVO PEDIDO -->
     <section class="vtab" data-tab="pedido" hidden>
       <div class="card">
-        <div class="card__head"><div><h3 id="pedTitle">Novo pedido</h3><p class="muted">Monte o pedido, confira os valores e a sua comissão e salve como proposta. O cliente recebe um link só com as fórmulas e quantidades escolhidas.</p></div>
+        <div class="card__head"><div><h3 id="pedTitle">Novo pedido</h3><p class="muted" id="pedIntro">Monte o pedido, confira os valores e a sua comissão e salve como proposta. O cliente recebe um link só com as fórmulas e quantidades escolhidas.</p></div>
           <button class="btn btn--ghost btn--sm" id="pedLimpar">Começar outro</button></div>
-        <label class="field"><span>Cliente (nome ou marca)</span><input type="text" id="pedCliente" maxlength="60" placeholder="Ex.: Loja Vida Fit" autocomplete="off"></label>
-        <div class="ped-add">
+        <label class="field" id="pedClienteBox"><span>Cliente (nome ou marca)</span><input type="text" id="pedCliente" maxlength="60" placeholder="Ex.: Loja Vida Fit" autocomplete="off"></label>
+        <p class="banner banner--info" id="pedTravado" hidden>A venda já foi enviada: fórmulas, quantidades e descontos não mudam mais. Você ainda pode corrigir os dados do cliente, o frete e a forma de pagamento.</p>
+        <div class="ped-add" id="pedAddBox">
           <label class="field"><span>Adicionar fórmula</span><select id="pedAdd"><option value="">Escolha uma fórmula…</option></select></label>
         </div>
         <div id="pedItens" class="ped-itens"></div>
         <p class="empty" id="pedVazio">Nenhuma fórmula no pedido ainda. Escolha acima ou use "Adicionar ao pedido" na aba Fórmulas.</p>
+      </div>
+
+      <div class="card" id="vendaBox" hidden>
+        <h3>Dados da venda</h3>
+        <p class="muted">Os dados do cliente são da CapsBR e servem para faturar e entregar o pedido. Depois do envio, você passa a ver o CPF ou CNPJ mascarado.</p>
+        <div class="vgrid vgrid--2">
+          <label class="field"><span>Nome ou razão social</span><input type="text" id="vdNome" maxlength="120" autocomplete="off"></label>
+          <label class="field"><span>CPF ou CNPJ</span><input type="text" id="vdDoc" maxlength="20" inputmode="numeric" autocomplete="off" placeholder="Só números ou com pontuação"></label>
+          <label class="field"><span>Telefone ou WhatsApp</span><input type="text" id="vdContato" maxlength="80" inputmode="tel" autocomplete="off"></label>
+          <label class="field"><span>E-mail</span><input type="email" id="vdEmail" maxlength="120" autocomplete="off"></label>
+          <label class="field"><span>Como o cliente chegou (origem do lead)</span><input type="text" id="vdOrigem" maxlength="120" list="vdOrigens" autocomplete="off" placeholder="Ex.: Instagram, indicação"><datalist id="vdOrigens"><option>Instagram</option><option>WhatsApp</option><option>Indicação</option><option>Google</option><option>Site da CapsBR</option><option>Feira ou evento</option><option>Cliente antigo</option></datalist></label>
+          <label class="field"><span>Forma de pagamento</span><select id="vdForma"><option value="pix">Pix</option><option value="cartao">Cartão</option><option value="boleto">Boleto</option><option value="transferencia">Transferência</option><option value="outro">Outro</option></select></label>
+        </div>
+        <h4 class="vsub">Frete</h4>
+        <p class="help">A fábrica cota as opções de frete. Lance aqui a opção que o cliente escolheu. A CapsBR confere e pode corrigir.</p>
+        <div class="vgrid vgrid--frete">
+          <label class="field"><span>Valor do frete</span><div class="affix affix--pre"><em>R$</em><input type="text" id="vdFrete" inputmode="decimal" maxlength="12" placeholder="0,00"></div></label>
+          <label class="field"><span>Opção escolhida</span><input type="text" id="vdFreteDesc" maxlength="120" placeholder="Ex.: Jadlog, 5 dias úteis" autocomplete="off"></label>
+        </div>
+        <label class="field"><span>Observação para a CapsBR <em class="opt">opcional</em></span><textarea id="vdObs" rows="2" maxlength="400"></textarea></label>
+        <label class="chk-row"><input type="checkbox" id="vdInterna"> <span><b>Venda interna</b> <small class="muted">Pedido da própria CapsBR ou de sócios. Não gera comissão e não conta para o bônus.</small></span></label>
       </div>
 
       <div class="card ped-res" id="pedRes" hidden>
@@ -78,7 +101,7 @@
         <div class="ped-tot">
           <div><span>Produtos</span><b id="totProd"></b></div>
           <div><span>Rótulo, ANVISA e arte</span><b id="totRep"></b></div>
-          <div><span>Total para o cliente</span><b id="totTot"></b><small>Frete não incluso</small></div>
+          <div><span>Total para o cliente</span><b id="totTot"></b><small id="totTotNota">Frete não incluso</small></div>
           <div class="ped-com"><span>Sua comissão</span><b id="totCom"></b><small>Sobre os produtos. Liberada quando o pedido for faturado e quitado.</small></div>
         </div>
         <div id="pedAprov" hidden>
@@ -86,7 +109,8 @@
           <label class="field"><span>Por que este desconto? (obrigatório)</span><textarea id="pedJust" rows="3" maxlength="400" placeholder="Ex.: cliente fecha 3 fórmulas e quer pagar à vista"></textarea></label>
         </div>
         <p class="login__err" id="pedErr" role="alert" hidden></p>
-        <div class="ped-acts"><button class="btn btn--primary" id="pedSalvar">Salvar proposta</button></div>
+        <div class="ped-pend" id="pedPend" hidden></div>
+        <div class="ped-acts"><button class="btn btn--primary" id="pedSalvar">Salvar proposta</button><button class="btn btn--ghost" id="pedVenda">Registrar como venda</button><button class="btn btn--primary" id="pedEnviar" hidden>Enviar venda para a CapsBR</button></div>
         <div class="ped-link" id="pedLink" hidden></div>
       </div>
     </section>
@@ -97,6 +121,25 @@
         <div class="card__head"><div><h3>Minhas propostas</h3><p class="muted">Só você e a CapsBR veem esta lista.</p></div><button class="btn btn--ghost btn--sm" id="propReload">Atualizar</button></div>
         <div class="table-wrap"><table class="table"><thead><tr><th>Cliente</th><th>Situação</th><th class="num">Total</th><th class="num">Comissão</th><th>Atualizada</th><th class="c-act"></th></tr></thead><tbody id="propBody"></tbody></table></div>
         <p class="empty" id="propEmpty" hidden>Você ainda não criou propostas.</p>
+      </div>
+    </section>
+
+    <!-- MINHAS VENDAS -->
+    <section class="vtab" data-tab="vendas" hidden>
+      <div class="card">
+        <div class="card__head"><div><h3>Minhas comissões</h3><p class="muted">A comissão é liberada quando a venda é faturada e o pagamento do cliente é compensado. Compensado do dia 1 ao 10: você recebe até o dia 15. Do dia 11 ao fim do mês: até o dia 10 do mês seguinte. Envie a nota fiscal 2 dias úteis antes.</p></div><button class="btn btn--ghost btn--sm" id="vReload">Atualizar</button></div>
+        <div class="vsum" id="vSum"><p class="muted">Carregando…</p></div>
+      </div>
+      <div class="card" id="vDet" hidden></div>
+      <div class="card">
+        <div class="card__head"><div><h3>Minhas vendas</h3><p class="muted">Só você e a CapsBR veem esta lista. Quem marca sinal, produção, faturamento e pagamento é a CapsBR.</p></div><button class="btn btn--primary btn--sm" id="vNova">+ Nova venda</button></div>
+        <div class="table-wrap"><table class="table"><thead><tr><th>Cliente</th><th>Situação</th><th class="num">Total</th><th class="num">Comissão</th><th>Atualizada</th><th class="c-act"></th></tr></thead><tbody id="vBody"></tbody></table></div>
+        <p class="empty" id="vEmpty" hidden>Você ainda não registrou vendas. Monte um pedido e use "Registrar como venda", ou transforme uma proposta aprovada.</p>
+      </div>
+      <div class="card">
+        <h3>Lançamentos de comissão</h3>
+        <p class="muted">Comissões, estornos, bônus e ajustes. Débito é descontado automaticamente do próximo pagamento.</p>
+        <div class="table-wrap"><table class="table"><thead><tr><th>Data</th><th>Lançamento</th><th>Situação</th><th class="num">Valor</th><th class="num">Pago</th><th>Pagamento</th></tr></thead><tbody id="vLanc"></tbody></table></div>
       </div>
     </section>
 
