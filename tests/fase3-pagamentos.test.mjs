@@ -1,0 +1,297 @@
+/* Fase 3: cobranças ao cliente (link InfinitePay e Pix direto), confirmação
+   só pela consulta à InfinitePay, status automático e BR Code do Pix.
+   A InfinitePay é simulada: nenhum teste sai para a internet. */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+process.env.CAPSBR_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'capsbr-fase3-'));
+for (const k of ['KV_REST_API_URL', 'KV_REST_API_TOKEN', 'UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN', 'VERCEL', 'SITE_URL', 'INFINITEPAY_API_KEY']) delete process.env[k];
+process.env.ADMIN_PASSWORD = 'senha-do-admin-teste';
+process.env.VENDEDOR_SESSION_SECRET = 'segredo-de-teste-com-mais-de-32-caracteres!!';
+process.env.PAGAMENTOS_SECRET = 'segredo-de-pagamentos-de-teste-com-32+';
+
+const vSession = await import('../api/vendedor/session.js');
+const vApp = await import('../api/vendedor/app.js');
+const aSession = await import('../api/admin/session.js');
+const equipe = await import('../api/admin/equipe.js');
+const aCom = await import('../api/admin/comercial.js');
+const pag = await import('../api/pagamento.js');
+const com = await import('../api/_lib/comercial.js');
+const cm = await import('../api/_lib/comissoes.js');
+const cb = await import('../api/_lib/cobrancas.js');
+const audit = await import('../api/_lib/audit.js');
+
+/* ---------- InfinitePay simulada ---------- */
+const ip = { links: [], checks: [], resposta: { success: true, paid: false }, falhaLink: false };
+const fetchReal = globalThis.fetch;
+globalThis.fetch = async (url, opts = {}) => {
+  const u = String(url);
+  if (!u.startsWith('https://api.checkout.infinitepay.io/')) return fetchReal(url, opts);
+  const body = JSON.parse(opts.body || '{}');
+  if (u.endsWith('/links')) {
+    ip.links.push({ body, headers: opts.headers });
+    if (ip.falhaLink) return new Response(JSON.stringify({ message: 'handle inválido' }), { status: 422 });
+    return new Response(JSON.stringify({ url: `https://checkout.infinitepay.io/${body.handle}/${body.order_nsu}`, slug: 'slug-' + body.order_nsu }), { status: 200 });
+  }
+  if (u.endsWith('/payment_check')) {
+    ip.checks.push(body);
+    return new Response(JSON.stringify(ip.resposta), { status: 200 });
+  }
+  return new Response('{}', { status: 404 });
+};
+
+let ipSeq = 0;
+function req(method, url, { body, cookie, headers = {} } = {}) {
+  const h = new Headers({ 'x-forwarded-for': `10.5.0.${++ipSeq}`, ...headers });
+  if (cookie) h.set('cookie', cookie);
+  if (body !== undefined) h.set('content-type', 'application/json');
+  return new Request('http://localhost' + url, { method, headers: h, body: body !== undefined ? JSON.stringify(body) : undefined });
+}
+const ADM = { 'x-capsbr-admin': '1' }, VEN = { 'x-capsbr-vendedor': '1' };
+const cookieOf = res => (res.headers.get('set-cookie') || '').split(';')[0];
+const PROIBIDO = /"[^"]*(custo|fornecedor|margem|liquido|acrescimo|_interno|imposto|absorv)[^"]*"\s*:|alphafitus|capsexpress|haga7/i;
+const CPF = '529.982.247-25';
+
+/* ---------- 1. Pix: BR Code e chave ---------- */
+test('BR Code: CRC16 do exemplo do Banco Central e estrutura do código', () => {
+  const exemplo = '00020126580014br.gov.bcb.pix0136123e4567-e12b-12d1-a456-4266554400005204000053039865802BR5913Fulano de Tal6008BRASILIA62070503***6304';
+  assert.equal(cb.crc16(exemplo), '1D3D');
+  const c = cb.brCode({ chave: '11222333000181', nome: 'CapsBR Nutracêuticos', cidade: 'Caxias do Sul', valor: 1234.5, txid: 'abc123' });
+  assert.match(c, /^000201/);
+  assert.ok(c.includes('0014br.gov.bcb.pix011411222333000181'));
+  assert.ok(c.includes('54071234.50'));
+  assert.ok(c.includes('5920CAPSBR NUTRACEUTICOS'), 'nome sem acento e em maiúsculas');
+  assert.ok(c.includes('6013CAXIAS DO SUL'));
+  assert.ok(c.includes('62100506abc123'));
+  assert.equal(c.slice(-4), cb.crc16(c.slice(0, -4)));
+});
+
+test('chave Pix e configuração: normaliza e recusa o que não serve', () => {
+  assert.deepEqual(cb.normalizarChavePix('11.222.333/0001-81'), { chave: '11222333000181', tipo: 'cnpj' });
+  assert.deepEqual(cb.normalizarChavePix(CPF), { chave: '52998224725', tipo: 'cpf' });
+  assert.deepEqual(cb.normalizarChavePix('Financeiro@CapsBR.com.br'), { chave: 'financeiro@capsbr.com.br', tipo: 'email' });
+  assert.deepEqual(cb.normalizarChavePix('(54) 99999-0000'), { chave: '+5554999990000', tipo: 'telefone' });
+  assert.equal(cb.normalizarChavePix('123').error !== undefined, true);
+  assert.equal(cb.normalizarCfg({ handle: '$capsbr-nutraceuticos' }).cfg.handle, 'capsbr-nutraceuticos');
+  assert.ok(cb.normalizarCfg({ handle: 'com espaço' }).error);
+  assert.ok(cb.normalizarCfg({ sinalPct: 0 }).error);
+  assert.ok(cb.normalizarCfg({ pix: { chave: '11222333000181' } }).error, 'Pix direto pede nome e cidade');
+  assert.equal(cb.normalizarCfg({}).cfg.sinalPct, 50);
+  assert.equal(cb.PARCELAS_ASSUMIDAS, 0, 'juros do parcelamento sempre com o cliente');
+});
+
+/* ---------- 2. status automático (cálculo puro) ---------- */
+const vendaBase = (status, datas = {}) => ({ id: 'v1', status, vendedorId: 'u', totais: { total: 1000 }, datas: { enviadaEm: '2026-12-01', ...datas }, historico: [] });
+const res = (recebido, total = 1000) => ({ total, recebido, emAberto: 0, pagoIntegral: recebido >= total });
+
+test('status automático: sinal, pago integral antes de faturar, quitado ao faturar ou na hora', () => {
+  const hoje = '2026-12-10';
+  let r = cb.aplicarRecebimento(vendaBase('aguardando_sinal'), res(500), { data: '2026-12-05', hoje });
+  assert.equal(r.doc.status, 'sinal_pago');
+  assert.equal(r.doc.datas.sinalEm, '2026-12-05');
+  assert.equal(r.doc.historico.at(-1).por.tipo, 'sistema');
+
+  r = cb.aplicarRecebimento(vendaBase('aguardando_sinal'), res(1000), { data: '2026-12-05', hoje });
+  assert.equal(r.doc.status, 'sinal_pago', 'sem faturar, não quita');
+  assert.equal(r.doc.datas.pagoIntegralEm, '2026-12-05');
+  assert.deepEqual(r.passos, ['pago_integral', 'sinal_pago']);
+
+  r = cb.aplicarRecebimento(vendaBase('em_producao'), res(1000), { data: '2026-12-05', hoje, cfg: { ...cb.CFG_PADRAO, quitarAntesDeFaturar: true } });
+  assert.equal(r.doc.status, 'quitado', 'opção "quitar na hora"');
+  assert.equal(r.doc.datas.quitadoEm, '2026-12-05');
+
+  r = cb.aplicarRecebimento(vendaBase('faturado', { faturadoEm: '2026-12-08', pagoIntegralEm: '2026-12-05' }), res(1000), { hoje });
+  assert.equal(r.doc.status, 'quitado');
+  assert.equal(r.doc.datas.quitadoEm, '2026-12-08', 'a data mais recente entre pagamento integral e faturamento');
+
+  r = cb.aplicarRecebimento(vendaBase('cancelado'), res(1000), { data: '2026-12-05', hoje });
+  assert.equal(r.mudou, false, 'venda cancelada não muda');
+  r = cb.aplicarRecebimento(vendaBase('sinal_pago'), res(300), { data: '2026-12-05', hoje });
+  assert.equal(r.mudou, false);
+});
+
+/* ---------- 3. rotas ---------- */
+let adm, venA, venB, idA, idB, total;
+const vget = (ck, url) => vApp.GET(req('GET', url, { cookie: ck }));
+const vsend = (ck, method, url, body) => vApp[method](req(method, url, { cookie: ck, headers: VEN, body }));
+const aget = url => aCom.GET(req('GET', url, { cookie: adm }));
+const asend = (method, url, body) => aCom[method](req(method, url, { cookie: adm, headers: ADM, body }));
+const status = (id, s, extra = {}) => asend('POST', `/api/admin/comercial?r=vendas-status&id=${id}`, { status: s, ...extra });
+const qs = u => Object.fromEntries(new URL(u).searchParams);
+const webhook = (c, t, body) => pag.POST(req('POST', `/api/pagamento?r=webhook&c=${c}&t=${t}`, { body }));
+
+test('preparação: admin, custos, vendedores e duas vendas enviadas', async () => {
+  adm = cookieOf(await aSession.POST(req('POST', '/api/admin/session', { body: { password: process.env.ADMIN_PASSWORD }, headers: ADM })));
+  await com.saveCustos({ 'C-002': { fornecedor: 'capsexpress', faixas: { 100: 15, 300: 12, 500: 11, 1000: 10 } } });
+  for (const [email, set] of [['a@teste.local', c => { venA = c; }], ['b@teste.local', c => { venB = c; }]]) {
+    await equipe.POST(req('POST', '/api/admin/equipe?r=usuarios', { body: { nome: 'Vend ' + email, email, senha: 'senha-forte-123' }, cookie: adm, headers: ADM }));
+    set(cookieOf(await vSession.POST(req('POST', '/api/vendedor/session', { body: { email, senha: 'senha-forte-123' }, headers: VEN }))));
+  }
+  const nova = async nome => {
+    const v = await (await vsend(venA, 'POST', '/api/vendedor/app?r=vendas', { cliente: { nome, documento: CPF, contato: '(54) 99999-0000', email: 'cliente@exemplo.com' }, itens: [{ codigo: 'C-002', quantidade: 500 }] })).json();
+    assert.equal((await vsend(venA, 'POST', `/api/vendedor/app?r=vendas-status&id=${v.id}`, { acao: 'enviar' })).status, 200);
+    return v.id;
+  };
+  idA = await nova('Marca Boa Ltda');
+  idB = await nova('Outra Marca');
+  const p = await (await vget(venA, `/api/vendedor/app?r=cobrancas&venda=${idA}`)).json();
+  total = p.resumo.total;
+  assert.ok(total > 0);
+  assert.equal(p.sugestoes.sinal, com.round2(total / 2));
+  assert.equal(p.metodos.infinitepay, true);
+  assert.equal(p.metodos.pix, false, 'Pix direto desligado até configurar');
+});
+
+test('configuração de pagamentos: só o Admin; Pix direto precisa de chave, nome e cidade', async () => {
+  assert.equal((await vsend(venA, 'POST', '/api/vendedor/app?r=cobrancas', { vendaId: idA, tipo: 'sinal', metodo: 'pix' })).status, 409);
+  const cfg = await (await aget('/api/admin/comercial?r=cobranca-cfg')).json();
+  assert.equal(cfg.cfg.handle, 'capsbr-nutraceuticos');
+  assert.equal(cfg.parcelasAssumidas, 0);
+  assert.equal((await asend('PUT', '/api/admin/comercial?r=cobranca-cfg', { pix: { chave: '11222333000181' } })).status, 422);
+  const r = await asend('PUT', '/api/admin/comercial?r=cobranca-cfg', { pix: { chave: '11.222.333/0001-81', nome: 'CapsBR Nutracêuticos', cidade: 'Caxias do Sul' } });
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).cfg.pix.nome, 'CAPSBR NUTRACEUTICOS');
+  assert.equal((await vApp.PUT(req('PUT', '/api/admin/comercial?r=cobranca-cfg', { cookie: venA, headers: VEN, body: {} }))).status, 404);
+});
+
+let sinal;
+test('link InfinitePay: valor em centavos, taxas sempre com o cliente, order_nsu, aviso e retorno com token', async () => {
+  assert.equal((await vsend(venB, 'POST', '/api/vendedor/app?r=cobrancas', { vendaId: idA, tipo: 'sinal', metodo: 'infinitepay' })).status, 404, 'outro vendedor não cobra venda alheia');
+  assert.equal((await vget(venB, `/api/vendedor/app?r=cobrancas&venda=${idA}`)).status, 404);
+  const r = await vsend(venA, 'POST', '/api/vendedor/app?r=cobrancas', { vendaId: idA, tipo: 'sinal', metodo: 'infinitepay' });
+  assert.equal(r.status, 201);
+  const out = await r.json();
+  sinal = out.cobranca;
+  assert.equal(sinal.valor, com.round2(total / 2));
+  assert.match(sinal.link, /^https:\/\/checkout\.infinitepay\.io\/capsbr-nutraceuticos\//);
+  const enviado = ip.links.at(-1).body;
+  assert.equal(enviado.handle, 'capsbr-nutraceuticos');
+  assert.equal(enviado.order_nsu, sinal.id);
+  assert.equal(enviado.assured_installments, 0);
+  assert.equal(enviado.items[0].price, Math.round(sinal.valor * 100));
+  assert.equal(enviado.items[0].quantity, 1);
+  assert.match(enviado.redirect_url, /^http:\/\/localhost\/pagamento\.html\?c=[0-9a-f]+&t=/);
+  assert.equal(qs(enviado.webhook_url).c, sinal.id);
+  assert.equal(enviado.customer.email, 'cliente@exemplo.com');
+  assert.equal(JSON.stringify(enviado).includes('529'), false, 'CPF não vai para a InfinitePay');
+  assert.equal(ip.links.at(-1).headers['X-Api-Key'], undefined, 'sem chave configurada, sem cabeçalho');
+  assert.doesNotMatch(JSON.stringify(out), PROIBIDO);
+});
+
+test('aviso falso: token errado não acessa; aviso sem pagamento ou com valor menor não confirma', async () => {
+  const t = qs(ip.links.at(-1).body.webhook_url).t;
+  assert.equal((await webhook(sinal.id, 'token-errado', { order_nsu: sinal.id, transaction_nsu: 'tx1', invoice_slug: 's1' })).status, 404);
+  assert.equal((await webhook(sinal.id, t, { order_nsu: 'outro', transaction_nsu: 'tx1', invoice_slug: 's1' })).status, 422);
+  assert.equal(ip.checks.length, 0, 'nada foi consultado');
+
+  ip.resposta = { success: true, paid: false };
+  assert.equal((await webhook(sinal.id, t, { order_nsu: sinal.id, transaction_nsu: 'tx1', invoice_slug: 's1', paid_amount: 999999 })).status, 400, 'pede para reenviar mais tarde');
+  assert.deepEqual(ip.checks.at(-1), { handle: 'capsbr-nutraceuticos', order_nsu: sinal.id, transaction_nsu: 'tx1', slug: 's1' });
+  let v = await (await vget(venA, `/api/vendedor/app?r=vendas&id=${idA}`)).json();
+  assert.equal(v.status, 'aguardando_sinal');
+  assert.equal(v.pagamento.recebido, 0);
+
+  ip.resposta = { success: true, paid: true, amount: Math.round(sinal.valor * 100) - 100, paid_amount: Math.round(sinal.valor * 100) - 100 };
+  assert.equal((await webhook(sinal.id, t, { order_nsu: sinal.id, transaction_nsu: 'tx1', invoice_slug: 's1' })).status, 200);
+  const p = await (await aget(`/api/admin/comercial?r=cobrancas&venda=${idA}`)).json();
+  assert.equal(p.cobrancas[0].status, 'pendente');
+  assert.equal(p.cobrancas[0].divergente, true);
+  assert.equal(p.resumo.recebido, 0);
+  v = await (await vget(venA, `/api/vendedor/app?r=vendas&id=${idA}`)).json();
+  assert.equal(v.status, 'aguardando_sinal');
+});
+
+test('pagamento real: confirma pela consulta, muda para sinal pago e aviso repetido não faz nada', async () => {
+  const t = qs(ip.links.at(-1).body.webhook_url).t;
+  ip.resposta = { success: true, paid: true, amount: Math.round(sinal.valor * 100), paid_amount: Math.round(sinal.valor * 100) + 1234, installments: 3, capture_method: 'credit_card' };
+  const r = await webhook(sinal.id, t, { order_nsu: sinal.id, transaction_nsu: 'tx2', invoice_slug: 's1', receipt_url: 'https://recibo.infinitepay.io/abc' });
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).estado, 'pago');
+  const v = await (await vget(venA, `/api/vendedor/app?r=vendas&id=${idA}`)).json();
+  assert.equal(v.status, 'sinal_pago');
+  assert.equal(v.datas.sinalEm, cm.hojeSP());
+  assert.equal(v.pagamento.recebido, sinal.valor);
+  assert.equal(v.historico.at(-1).quem, 'InfinitePay');
+  assert.equal(v.historico.at(-1).nota, 'Pagamento confirmado pela InfinitePay');
+
+  const n = ip.checks.length;
+  const deNovo = await webhook(sinal.id, t, { order_nsu: sinal.id, transaction_nsu: 'tx2', invoice_slug: 's1' });
+  assert.equal((await deNovo.json()).estado, 'ja_pago');
+  assert.equal(ip.checks.length, n, 'não consulta de novo');
+  const st = await (await pag.GET(req('GET', `/api/pagamento?r=status&c=${sinal.id}&t=${t}`))).json();
+  assert.equal(st.status, 'pago');
+  assert.equal(st.recibo, 'https://recibo.infinitepay.io/abc');
+  assert.doesNotMatch(JSON.stringify(st), /Marca Boa|cliente@exemplo|529\.982|vendedor/i, 'página pública sem dados do cliente');
+  const log = await audit.listAudit({ q: 'cobranca.paga' });
+  assert.equal(log.itens.length, 1);
+  const det = log.itens.map(e => `${e.alvo} ${e.detalhe}`).join(' ');
+  for (const x of [sinal.valor.toFixed(2), sinal.valor.toFixed(2).replace('.', ','), String(Math.round(sinal.valor * 100)), 'R$']) assert.equal(det.includes(x), false, 'sem valores no log');
+});
+
+test('vendedor nunca confirma: não há rota de recebimento e "verificar" só consulta a InfinitePay', async () => {
+  const sem = await vsend(venA, 'POST', '/api/vendedor/app?r=cobranca-recebida', { id: sinal.id, data: cm.hojeSP() });
+  assert.equal(sem.status, 404);
+  const r = await vsend(venA, 'POST', '/api/vendedor/app?r=cobrancas', { vendaId: idA, tipo: 'livre', metodo: 'infinitepay', valor: '150,00', descricao: 'Frete' });
+  const livre = (await r.json()).cobranca;
+  assert.equal(livre.valor, 150);
+  ip.resposta = { success: true, paid: false };
+  const v = await (await vsend(venA, 'POST', '/api/vendedor/app?r=cobranca-verificar', { id: livre.id })).json();
+  assert.equal(v.estado, 'sem_aviso', 'sem aviso da InfinitePay não há o que consultar');
+  assert.equal((await vsend(venA, 'POST', '/api/vendedor/app?r=cobranca-cancelar', { id: livre.id })).status, 200);
+  assert.equal((await vsend(venB, 'POST', '/api/vendedor/app?r=cobranca-cancelar', { id: sinal.id })).status, 404);
+});
+
+test('Pix direto do saldo: código válido, página pública, Admin registra e quita ao faturar', async () => {
+  const r = await vsend(venA, 'POST', '/api/vendedor/app?r=cobrancas', { vendaId: idA, tipo: 'saldo', metodo: 'pix' });
+  assert.equal(r.status, 201);
+  const saldo = (await r.json()).cobranca;
+  assert.equal(saldo.valor, com.round2(total - sinal.valor));
+  assert.equal(saldo.pix.codigo.slice(-4), cb.crc16(saldo.pix.codigo.slice(0, -4)));
+  assert.ok(saldo.pix.codigo.includes(`54${String(saldo.valor.toFixed(2).length).padStart(2, '0')}${saldo.valor.toFixed(2)}`));
+  const pub = await (await pag.GET(req('GET', `/api/pagamento?r=status&${new URL(saldo.link).search.slice(1)}`))).json();
+  assert.equal(pub.pix.codigo, saldo.pix.codigo);
+  assert.equal(pub.status, 'pendente');
+  assert.equal((await vsend(venA, 'POST', '/api/vendedor/app?r=cobrancas', { vendaId: idA, tipo: 'saldo', metodo: 'pix' })).status, 409, 'saldo já está cobrado');
+
+  assert.equal((await asend('POST', '/api/admin/comercial?r=cobranca-recebida', { id: saldo.id, data: '2099-01-01' })).status, 422);
+  const ok = await (await asend('POST', '/api/admin/comercial?r=cobranca-recebida', { id: saldo.id, data: cm.hojeSP(), obs: 'conferido no extrato' })).json();
+  assert.equal(ok.resumo.pagoIntegral, true);
+  assert.equal(ok.venda.status, 'sinal_pago', 'pago por inteiro, mas ainda não faturado');
+  assert.equal(ok.venda.datas.pagoIntegralEm, cm.hojeSP());
+  assert.equal(ok.venda.pagamento.saldo, 0);
+
+  await status(idA, 'em_producao');
+  const fat = await (await status(idA, 'faturado')).json();
+  assert.equal(fat.status, 'quitado', 'faturou já pago: quita sozinho');
+  assert.equal(fat.datas.quitadoEm, cm.hojeSP());
+  const lista = await (await vget(venA, '/api/vendedor/app?r=vendas')).text();
+  assert.doesNotMatch(lista, PROIBIDO);
+});
+
+test('desfazer recebimento, falha ao criar link e exclusão de venda com pagamento', async () => {
+  const r = await (await asend('POST', '/api/admin/comercial?r=cobrancas', { vendaId: idB, tipo: 'sinal', metodo: 'pix' })).json();
+  const c = r.cobranca;
+  let out = await (await asend('POST', '/api/admin/comercial?r=cobranca-recebida', { id: c.id, data: cm.hojeSP() })).json();
+  assert.equal(out.venda.status, 'sinal_pago');
+  out = await (await asend('POST', '/api/admin/comercial?r=cobranca-desfazer', { id: c.id })).json();
+  assert.equal(out.resumo.recebido, 0);
+  assert.equal(out.venda.status, 'sinal_pago', 'status não volta sozinho');
+
+  ip.falhaLink = true;
+  const n = (await (await aget(`/api/admin/comercial?r=cobrancas&venda=${idB}`)).json()).cobrancas.length;
+  const f = await asend('POST', '/api/admin/comercial?r=cobrancas', { vendaId: idB, tipo: 'saldo', metodo: 'infinitepay' });
+  assert.equal(f.status, 502);
+  assert.match((await f.json()).error, /HTTP 422/);
+  assert.equal((await (await aget(`/api/admin/comercial?r=cobrancas&venda=${idB}`)).json()).cobrancas.length, n, 'nada gravado');
+  ip.falhaLink = false;
+
+  await asend('POST', '/api/admin/comercial?r=cobranca-recebida', { id: c.id, data: cm.hojeSP() });
+  await status(idB, 'cancelado', { motivo: 'Teste' });
+  const d = await asend('DELETE', `/api/admin/comercial?r=vendas&id=${idB}`);
+  assert.equal(d.status, 409);
+  assert.match((await d.json()).error, /pagamento do cliente/);
+  assert.equal((await vsend(venA, 'POST', '/api/vendedor/app?r=cobrancas', { vendaId: idB, tipo: 'saldo', metodo: 'pix' })).status, 409, 'venda cancelada não recebe cobrança');
+});

@@ -21,7 +21,13 @@
    GET  ?r=lgpd&venda=..              → exporta os dados do cliente (todas as vendas do mesmo CPF/CNPJ)
    POST ?r=lgpd-anonimizar { vendaId } → anonimiza o cliente (só com todas as vendas dele encerradas)
    GET  ?r=encerramento&vendedor=..   → situação para o encerramento e o extrato final
-   POST ?r=encerrar { vendedorId, data, regra, transferirPara } / DELETE ?r=encerrar&vendedor=.. */
+   POST ?r=encerrar { vendedorId, data, regra, transferirPara } / DELETE ?r=encerrar&vendedor=..
+   GET  ?r=cobranca-cfg / PUT ?r=cobranca-cfg { handle, sinalPct, pix, quitarAntesDeFaturar } → configuração de pagamentos
+   GET  ?r=cobrancas&venda=..         → cobranças ao cliente de uma venda
+   POST ?r=cobrancas { vendaId, tipo, metodo, valor, descricao } → gera link InfinitePay ou Pix
+   POST ?r=cobranca-cancelar { id } / ?r=cobranca-verificar { id }
+   POST ?r=cobranca-recebida { id, data, obs } → registra o recebimento (Pix direto)
+   POST ?r=cobranca-desfazer { id }   → desfaz um recebimento registrado à mão */
 import crypto from 'node:crypto';
 import { guarded, json } from '../_lib/auth.js';
 import { getCatalog } from '../_lib/catalog.js';
@@ -39,6 +45,11 @@ import {
   montarConta, propostaPagamento, getDadosComissao, registrarPagamento, excluirPagamento, lancarAjuste, excluirAjuste,
   comissaoDaVenda, valorPagoDe, hojeSP, dataValida, montarExtrato, salvarEncerramento, REGRAS_SAIDA, ENCERRADA,
 } from '../_lib/comissoes.js';
+import {
+  getCfgPagamentos, saveCfgPagamentos, pagamentosConfigurado, apiKeyConfigurada, PARCELAS_ASSUMIDAS, listCobrancas, cobrancasDaVenda,
+  excluirCobrancasDaVenda, resumoPagamento, painelCobrancas, criarCobranca, cancelarCobranca, getCobranca, processarInfinitePay,
+  registrarRecebimento, desfazerRecebimento, atualizarVenda, cobrancaView, baseUrl, ErroPagamento, SISTEMA, AUTOMATICO,
+} from '../_lib/cobrancas.js';
 import {
   parseCsv, getPlanilhaCfg, configurarPlanilha, planilhaLigada, googleConfigurado, emailContaServico,
   sincronizar, ErroPlanilha,
@@ -132,8 +143,12 @@ async function listarAprovacoes() {
 
 /* ---------- vendas e comissões ---------- */
 const ATOR_ADMIN = { tipo: 'admin', id: 'admin', nome: 'Admin' };
-function vendaAdmin(v, dados) {
-  return { ...v, comissao: { valor: comissaoDaVenda(v), pago: dados ? valorPagoDe(dados, `v:${v.id}`) : undefined } };
+function vendaAdmin(v, dados, cobs = []) {
+  return { ...v, comissao: { valor: comissaoDaVenda(v), pago: dados ? valorPagoDe(dados, `v:${v.id}`) : undefined }, pagamento: resumoPagamento(v, cobs) };
+}
+const vendaAdminDe = async id => { const v = await getVenda(id); return v ? vendaAdmin(v, await getDadosComissao(v.vendedorId), await cobrancasDaVenda(id)) : null; };
+async function infoPagamentos(req) {
+  return { cfg: await getCfgPagamentos(), configurado: pagamentosConfigurado(), apiKey: apiKeyConfigurada(), parcelasAssumidas: PARCELAS_ASSUMIDAS, site: baseUrl(req) };
 }
 async function contaDe(vid, todas, params) {
   const [vendas, dados] = await Promise.all([todas ? Promise.resolve(todas) : listVendas(), getDadosComissao(vid)]);
@@ -153,7 +168,7 @@ async function painelComissoes() {
 
 /* ---------- LGPD ---------- */
 const FINAIS = ['quitado', ...ENCERRADA];
-function exportarTitular(venda, todas, propostas) {
+function exportarTitular(venda, todas, propostas, cobs = []) {
   const doVenda = vendasDoTitular(venda, todas);
   const ids = new Set(doVenda.map(v => v.propostaId).filter(Boolean));
   return {
@@ -165,6 +180,7 @@ function exportarTitular(venda, todas, propostas) {
       frete: v.frete, observacao: v.observacao || '', datas: v.datas, totais: { produtos: v.totais.produtos, repasses: v.totais.repasses, frete: v.totais.frete, total: v.totais.total },
       itens: ((v.resumo && v.resumo.linhas) || []).map(l => ({ codigo: l.codigo, titulo: l.titulo, quantidade: l.quantidade, precoUnit: l.precoUnit, descontoPct: l.descontoPct, total: l.total })),
     })),
+    pagamentos: cobs.filter(c => doVenda.some(v => v.id === c.vendaId)).map(c => ({ vendaId: c.vendaId, descricao: c.descricao, valor: c.valor, metodo: c.metodo, status: c.status, criadaEm: c.criadaEm, pagoData: c.pagoData || null })),
     propostas: propostas.filter(p => ids.has(p.id)).map(p => ({ id: p.id, cliente: p.cliente, criadaEm: p.criadoEm || null, atualizadaEm: p.atualizadoEm || null })),
   };
 }
@@ -197,12 +213,12 @@ const getAdmin = guarded(async req => {
     if (id) {
       const v = await getVenda(id);
       if (!v) return json({ error: 'Venda não encontrada.' }, 404);
-      return json(vendaAdmin(v, await getDadosComissao(v.vendedorId)));
+      return json(await vendaAdminDe(v.id));
     }
-    const vendas = await listVendas();
+    const [vendas, cobs] = await Promise.all([listVendas(), listCobrancas()]);
     const dados = new Map();
     for (const vid of new Set(vendas.map(v => v.vendedorId))) dados.set(vid, await getDadosComissao(vid));
-    return json({ vendas: vendas.map(v => vendaAdmin(v, dados.get(v.vendedorId))), status: STATUS, vendedores: (await listUsers()).map(u => ({ id: u.id, nome: u.nome, ativo: u.ativo })) });
+    return json({ vendas: vendas.map(v => vendaAdmin(v, dados.get(v.vendedorId), cobs)), status: STATUS, vendedores: (await listUsers()).map(u => ({ id: u.id, nome: u.nome, ativo: u.ativo })) });
   }
   if (r === 'comissoes') {
     const sp = new URL(req.url).searchParams, vid = sp.get('vendedor');
@@ -222,10 +238,16 @@ const getAdmin = guarded(async req => {
   if (r === 'lgpd') {
     const v = await getVenda(new URL(req.url).searchParams.get('venda'));
     if (!v) return json({ error: 'Venda não encontrada.' }, 404);
-    const [todas, propostas] = await Promise.all([listVendas(), listPropostas()]);
-    const out = exportarTitular(v, todas, propostas);
+    const [todas, propostas, cobs] = await Promise.all([listVendas(), listPropostas(), listCobrancas()]);
+    const out = exportarTitular(v, todas, propostas, cobs);
     await audit({ ator: ADMIN, acao: 'lgpd.exportar', alvo: `venda ${v.id}`, detalhe: `${out.vendas.length} vendas` });
     return json(out);
+  }
+  if (r === 'cobranca-cfg') return json(await infoPagamentos(req));
+  if (r === 'cobrancas') {
+    const v = await getVenda(new URL(req.url).searchParams.get('venda'));
+    if (!v) return json({ error: 'Venda não encontrada.' }, 404);
+    return json(await painelCobrancas(v, baseUrl(req), { interno: true }));
   }
   if (r === 'encerramento') {
     const s = await situacaoEncerramento(new URL(req.url).searchParams.get('vendedor') || '');
@@ -282,7 +304,13 @@ export const PUT = guarded(async req => {
     }
     await saveVenda(doc);
     await audit({ ator: ADMIN, acao: 'venda.editar', alvo: doc.id, detalhe });
-    return json(vendaAdmin(doc, await getDadosComissao(doc.vendedorId)));
+    return json(await vendaAdminDe(doc.id));
+  }
+  if (r === 'cobranca-cfg') {
+    const res = await saveCfgPagamentos(body);
+    if (res.error) return json({ error: res.error }, 422);
+    await audit({ ator: ADMIN, acao: 'pagamentos.configurar', detalhe: `InfiniteTag ${res.cfg.handle || '(vazia)'}, sinal ${res.cfg.sinalPct}%, Pix direto ${res.cfg.pix.chave ? 'ligado' : 'desligado'}, quitar antes de faturar: ${res.cfg.quitarAntesDeFaturar ? 'sim' : 'não'}` });
+    return json(await infoPagamentos(req));
   }
   if (r === 'planilha') {
     try { await configurarPlanilha({ url: body.url, auto: body.auto }); } catch (err) { return erroPlanilha(err); }
@@ -325,7 +353,12 @@ export const POST = guarded(async req => {
     if (res.error) return json({ error: res.error }, 409);
     await saveVenda(res.doc);
     await audit({ ator: ADMIN, acao: `venda.status.${res.doc.status}`, alvo: v.id, detalhe: res.doc.motivo && ['cancelado', 'devolvido'].includes(res.doc.status) ? res.doc.motivo : '' });
-    return json(vendaAdmin(res.doc, dados));
+    if (res.doc.status === 'faturado' && res.doc.datas.pagoIntegralEm) {
+      // já estava pago por inteiro: quita na hora
+      const auto = await atualizarVenda(v.id, { ator: AUTOMATICO, nota: 'Pagamento integral já recebido' });
+      if (auto && auto.passos.includes('quitado')) await audit({ ator: AUTOMATICO, acao: 'venda.status.quitado', alvo: v.id, detalhe: 'pago por inteiro antes do faturamento' });
+    }
+    return json(await vendaAdminDe(v.id));
   }
   if (r === 'pagamentos' || r === 'ajustes') {
     const vid = String(body.vendedorId || '');
@@ -343,6 +376,31 @@ export const POST = guarded(async req => {
     await audit({ ator: ADMIN, acao: 'comissao.pagamento', alvo: vid, detalhe: `pagamento ${res.pagamento.id} de ${res.pagamento.data}${res.pagamento.nf ? `, NF ${res.pagamento.nf}` : ''}` });
     return json({ pagamento: res.pagamento }, 201);
   }
+  if (r === 'cobrancas') {
+    const v = await getVenda(String(body.vendaId || ''));
+    if (!v) return json({ error: 'Venda não encontrada.' }, 404);
+    const res = await criarCobranca({ venda: v, body, ator: ATOR_ADMIN, base: baseUrl(req) });
+    if (res.error) return json({ error: res.error }, res.status || 422);
+    await audit({ ator: ADMIN, acao: 'cobranca.criar', alvo: `venda ${v.id}`, detalhe: `cobrança ${res.cob.id}, ${res.cob.tipo}, ${res.cob.metodo}` });
+    return json({ cobranca: cobrancaView(res.cob, baseUrl(req), { interno: true }), aviso: res.aviso, ...(await painelCobrancas(v, baseUrl(req), { interno: true })) }, 201);
+  }
+  if (['cobranca-cancelar', 'cobranca-verificar', 'cobranca-recebida', 'cobranca-desfazer'].includes(r)) {
+    const cob = await getCobranca(String(body.id || ''));
+    if (!cob) return json({ error: 'Cobrança não encontrada.' }, 404);
+    let res, acao = '';
+    if (r === 'cobranca-cancelar') { res = await cancelarCobranca(cob, ATOR_ADMIN); acao = 'cobranca.cancelar'; }
+    else if (r === 'cobranca-recebida') { res = await registrarRecebimento(cob, { data: body.data, obs: body.obs, ator: ATOR_ADMIN }); acao = 'cobranca.recebida'; }
+    else if (r === 'cobranca-desfazer') { res = await desfazerRecebimento(cob); acao = 'cobranca.recebida.desfazer'; }
+    else {
+      try { res = await processarInfinitePay(cob, {}, { origem: 'admin' }); } catch (err) { if (err instanceof ErroPagamento) return json({ error: err.message }, 502); throw err; }
+      if (res.estado === 'pago') await audit({ ator: SISTEMA, acao: 'cobranca.paga', alvo: `venda ${cob.vendaId}`, detalhe: `cobrança ${cob.id} (verificação do Admin)` });
+      if (res.estado === 'divergente') await audit({ ator: SISTEMA, acao: 'cobranca.divergente', alvo: `venda ${cob.vendaId}`, resultado: 'bloqueada', detalhe: `cobrança ${cob.id}: valor pago diferente do cobrado` });
+    }
+    if (res.error) return json({ error: res.error }, res.status || 409);
+    if (acao) await audit({ ator: ADMIN, acao, alvo: `venda ${cob.vendaId}`, detalhe: `cobrança ${cob.id}${res.venda && res.venda.passos && res.venda.passos.length ? `, venda: ${res.venda.passos.join(', ')}` : ''}` });
+    const v = await getVenda(cob.vendaId);
+    return json({ estado: res.estado || 'ok', ...(v ? await painelCobrancas(v, baseUrl(req), { interno: true }) : {}), venda: v ? await vendaAdminDe(v.id) : null });
+  }
   if (r === 'lgpd-anonimizar') {
     const v = await getVenda(String(body.vendaId || ''));
     if (!v) return json({ error: 'Venda não encontrada.' }, 404);
@@ -358,7 +416,7 @@ export const POST = guarded(async req => {
       if (p && p.cliente !== ANONIMO) { p.cliente = ANONIMO; await saveProposta(p); nProp++; }
     }
     await audit({ ator: ADMIN, acao: 'lgpd.anonimizar', alvo: `venda ${v.id}`, detalhe: `${alvo.length} vendas, ${nProp} propostas` });
-    return json({ vendas: alvo.length, propostas: nProp, venda: vendaAdmin(await getVenda(v.id), await getDadosComissao(v.vendedorId)) });
+    return json({ vendas: alvo.length, propostas: nProp, venda: await vendaAdminDe(v.id) });
   }
   if (r === 'encerrar') {
     const vid = String(body.vendedorId || '');
@@ -425,6 +483,8 @@ export const DELETE = guarded(async req => {
     if (!v) return json({ error: 'Venda não encontrada.' }, 404);
     const pago = valorPagoDe(await getDadosComissao(v.vendedorId), `v:${v.id}`);
     if (!(v.status === 'rascunho' || (v.status === 'cancelado' && !pago))) return json({ error: 'Só dá para excluir rascunhos e vendas canceladas sem comissão paga. Cancele a venda antes.' }, 409);
+    if ((await cobrancasDaVenda(v.id)).some(c => c.status === 'pago')) return json({ error: 'Esta venda tem pagamento do cliente registrado. Ela fica guardada para conferência.' }, 409);
+    await excluirCobrancasDaVenda(v.id);
     await deleteVenda(v.id);
     await audit({ ator: ADMIN, acao: 'venda.excluir', alvo: v.id, detalhe: v.status });
     return json({ ok: true });

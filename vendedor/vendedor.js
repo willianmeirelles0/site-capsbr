@@ -2,8 +2,10 @@
    Fase 1: entrar, sair, trocar senha.
    Fase 2A: fórmulas com comissão, novo pedido (calculado no servidor) e propostas.
    Fase 2B.1: vendas (rascunho, envio, cancelamento) e conta de comissões.
-   Fase 2B.2: extrato com saldo, CSV e impressão (PDF). */
+   Fase 2B.2: extrato com saldo, CSV e impressão (PDF).
+   Fase 3: cobranças ao cliente (link InfinitePay e Pix direto). */
 import { baixarCSV, imprimir, periodo, periodoTxt, extratoCSV, extratoHtml, hojeArquivo } from '/admin/relatorio.js';
+import { painelCobrancas } from '/admin/cobrancas.js';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -510,12 +512,17 @@ function comissaoTxt(v) {
   const sit = v.status === 'rascunho' ? 'se fechar' : l ? SIT[l.situacao] : (['cancelado', 'devolvido'].includes(v.status) ? 'sem comissão' : '');
   return `${brl(v.totais.comissao)}${sit ? `<br><small class="muted">${esc(sit)}</small>` : ''}`;
 }
+function recebidoTxt(v) {
+  const p = v.pagamento;
+  if (!p || v.status === 'rascunho' || (!p.recebido && !p.pendentes)) return '';
+  return `<br><small class="${p.pagoIntegral ? 'cob-rec is-ok' : 'cob-rec'}">${p.pagoIntegral ? 'pago por inteiro' : `recebido ${brl(p.recebido)}`}</small>`;
+}
 function renderVendas() {
   $('#vEmpty').hidden = vs.vendas.length > 0;
   $('#vBody').innerHTML = vs.vendas.map(v => `<tr data-id="${esc(v.id)}">
     <td><b>${esc(v.cliente.nome || '(sem nome)')}</b><br><small class="muted">${v.itens.length} ${v.itens.length === 1 ? 'fórmula' : 'fórmulas'}</small></td>
     <td>${stPill(v.status)}${v.aprovacao && v.aprovacao.status === 'pendente' ? '<br><small class="muted">desconto em aprovação</small>' : v.aprovacao && v.aprovacao.status === 'recusada' ? '<br><small class="err">desconto recusado</small>' : ''}</td>
-    <td class="num">${brl(v.totais.total)}</td>
+    <td class="num">${brl(v.totais.total)}${recebidoTxt(v)}</td>
     <td class="num">${comissaoTxt(v)}</td>
     <td>${dhBR(v.datas.atualizadaEm)}</td>
     <td><div class="acts"><button class="btn btn--sm btn--ghost" data-ver="${esc(v.id)}">Ver</button></div></td></tr>`).join('');
@@ -530,7 +537,7 @@ function renderDetalhe() {
   if (!v) { box.hidden = true; vs.aberta = null; return; }
   box.hidden = false;
   const a = v.aprovacao, l = lancDaVenda(v.id), d = v.datas || {};
-  const datas = [['Criada', d.criadaEm && dhBR(d.criadaEm)], ['Enviada', dBR(d.enviadaEm)], ['Sinal pago', dBR(d.sinalEm)], ['Em produção', dBR(d.producaoEm)], ['Faturada', dBR(d.faturadoEm)], ['Pagamento compensado', dBR(d.quitadoEm)], ['Cancelada', dBR(d.canceladoEm)], ['Devolvida', dBR(d.devolvidoEm)]].filter(x => x[1]);
+  const datas = [['Criada', d.criadaEm && dhBR(d.criadaEm)], ['Enviada', dBR(d.enviadaEm)], ['Sinal pago', dBR(d.sinalEm)], ['Em produção', dBR(d.producaoEm)], ['Faturada', dBR(d.faturadoEm)], ['Pago por inteiro', dBR(d.pagoIntegralEm)], ['Pagamento compensado', dBR(d.quitadoEm)], ['Cancelada', dBR(d.canceladoEm)], ['Devolvida', dBR(d.devolvidoEm)]].filter(x => x[1]);
   box.innerHTML = `
     <div class="vdet__head"><div><h3>${esc(v.cliente.nome || '(sem nome)')}</h3><div>${stPill(v.status)}${v.vendaInterna ? ' <span class="st">Venda interna</span>' : ''}</div></div>
       <button class="icon-btn" data-vx title="Fechar">✕</button></div>
@@ -557,6 +564,7 @@ function renderDetalhe() {
       <div class="ped-com"><span>Sua comissão</span><b>${brl(ENCERRADA(v.status) && !(l && l.pago) ? 0 : v.totais.comissao)}</b><small>${v.vendaInterna ? 'Venda interna: sem comissão.' : ENCERRADA(v.status) ? (l && l.pago ? 'Já paga: o valor volta como estorno no próximo pagamento.' : `Venda ${STN[v.status].toLowerCase()}: sem comissão.`) : l ? `${esc(SIT[l.situacao] || '')}${l.dataPagamento && l.situacao !== 'paga' && l.situacao !== 'prevista' ? ', até ' + dBR(l.dataPagamento) : ''}` : v.status === 'rascunho' ? 'Prevista se a venda fechar.' : ''}</small></div>
     </div>
     ${datas.length ? `<p class="hint">${datas.map(([k, x]) => `${k}: <b>${esc(x)}</b>`).join(' · ')}</p>` : ''}
+    ${v.status !== 'rascunho' ? '<div data-cob></div>' : ''}
     <h4 class="vsub mt">Histórico</h4>
     <ul class="vhist">${v.historico.slice().reverse().map(h => `<li>${stPill(h.status)} <small>${dhBR(h.em)} · ${esc(h.quem)}</small>${h.nota ? `<br><small>${esc(h.nota)}</small>` : ''}</li>`).join('')}</ul>
     <div class="ped-acts">
@@ -565,6 +573,11 @@ function renderDetalhe() {
       ${['rascunho', 'aguardando_sinal'].includes(v.status) ? '<button class="btn btn--danger-ghost btn--sm" data-va="cancelar">Cancelar venda</button>' : ''}
       ${v.status === 'rascunho' ? '<button class="btn btn--danger-ghost btn--sm" data-va="apagar">Apagar rascunho</button>' : ''}
     </div>`;
+  const cob = box.querySelector('[data-cob]');
+  if (cob) painelCobrancas(cob, {
+    api, rota: '/api/vendedor/app', vendaId: v.id, cliente: v.cliente, toast, sessaoExpirou,
+    onMudou: d => { if (d.estado === 'pago' || (d.resumo && d.resumo.recebido !== v.pagamento.recebido)) loadVendas(); },
+  });
 }
 $('#vDet').addEventListener('click', async e => {
   if (e.target.closest('[data-vx]')) { vs.aberta = null; renderDetalhe(); return; }

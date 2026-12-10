@@ -5,6 +5,7 @@
    ========================================================= */
 import { TIPOS, ROTULO_QTYS, DESTAQUES, LIMITS, clean, slugify, toNumber, brl, maxDiscount, normalizeProduct, normalizeCatalog } from './validate.js';
 import { baixarCSV, baixarJSON, imprimir, periodo, periodoTxt, extratoCSV, extratoHtml, hojeArquivo } from './relatorio.js';
+import { painelCobrancas } from './cobrancas.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1335,10 +1336,10 @@ const freteIn = n => (n ? money(n) : '');
 
 const va = { vendas: [], vendedores: [], aberta: null };
 async function loadVendasAdm() {
-  $('#vaBody').innerHTML = '<tr><td colspan="7" class="muted">Carregando…</td></tr>';
+  $('#vaBody').innerHTML = '<tr><td colspan="8" class="muted">Carregando…</td></tr>';
   const r = await api('/api/admin/comercial?r=vendas');
   if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
-  if (!r.ok) { $('#vaBody').innerHTML = `<tr><td colspan="7" class="err">${esc(r.data.error || 'Erro ao carregar as vendas.')}</td></tr>`; return; }
+  if (!r.ok) { $('#vaBody').innerHTML = `<tr><td colspan="8" class="err">${esc(r.data.error || 'Erro ao carregar as vendas.')}</td></tr>`; return; }
   va.vendas = r.data.vendas || []; va.vendedores = r.data.vendedores || [];
   const sel = $('#vaVend'), atual = sel.value;
   const nomes = new Map(va.vendedores.map(u => [u.id, u.nome]));
@@ -1363,15 +1364,22 @@ function renderVendasAdm() {
   const list = vendasFiltradas();
   const soma = f => list.reduce((s, v) => s + (f(v) || 0), 0);
   $('#vaEmpty').hidden = list.length > 0;
-  $('#vaSum').innerHTML = list.length ? `<span><b>${list.length}</b> ${list.length === 1 ? 'venda' : 'vendas'}</span><span>Produtos <b>${brl(soma(v => v.totais.produtos))}</b></span><span>Total aos clientes <b>${brl(soma(v => v.totais.total))}</b></span><span>Comissões <b>${brl(soma(v => (['cancelado', 'devolvido'].includes(v.status) ? 0 : v.comissao.valor)))}</b></span>` : '';
+  $('#vaSum').innerHTML = list.length ? `<span><b>${list.length}</b> ${list.length === 1 ? 'venda' : 'vendas'}</span><span>Produtos <b>${brl(soma(v => v.totais.produtos))}</b></span><span>Total aos clientes <b>${brl(soma(v => v.totais.total))}</b></span><span>Recebido dos clientes <b>${brl(soma(v => v.pagamento && v.pagamento.recebido))}</b></span><span>Comissões <b>${brl(soma(v => (['cancelado', 'devolvido'].includes(v.status) ? 0 : v.comissao.valor)))}</b></span>` : '';
   $('#vaBody').innerHTML = list.map(v => `<tr data-id="${esc(v.id)}">
     <td><b>${esc((v.cliente && v.cliente.nome) || '(sem nome)')}</b>${v.vendaInterna ? ' <span class="st">interna</span>' : ''}<br><small class="muted">${v.itens.length} ${v.itens.length === 1 ? 'fórmula' : 'fórmulas'}${v.aprovacao && v.aprovacao.status === 'pendente' ? ' · desconto em aprovação' : ''}</small></td>
     <td>${esc(v.vendedorNome || '')}</td>
     <td>${vstPill(v.status)}</td>
     <td class="num">${brl(v.totais.total)}</td>
+    <td class="num">${recebidoTxt(v)}</td>
     <td class="num">${brl(v.comissao.valor)}${v.comissao.pago ? `<br><small class="muted">paga ${brl(v.comissao.pago)}</small>` : v.comissaoAjuste ? '<br><small class="muted">ajustada</small>' : ''}</td>
     <td><small>Criada ${dBR(fmtDataISO(v.datas.criadaEm))}${v.datas.quitadoEm ? `<br>Quitada ${dBR(v.datas.quitadoEm)}` : ''}</small></td>
     <td><div class="acts"><button class="btn btn--sm btn--ghost" data-va="${esc(v.id)}">Abrir</button></div></td></tr>`).join('');
+}
+function recebidoTxt(v) {
+  const p = v.pagamento;
+  if (!p || (!p.recebido && !p.pendentes)) return v.status === 'rascunho' ? '' : '<small class="muted">nada ainda</small>';
+  const extra = p.pagoIntegral ? '<small class="cob-rec is-ok">pago por inteiro</small>' : `<small class="cob-rec">falta ${brl(p.saldo)}${p.pendentes ? ` · ${p.pendentes} em aberto` : ''}</small>`;
+  return `${brl(p.recebido)}<br>${extra}${p.divergentes ? '<br><small class="err">valor a conferir</small>' : ''}`;
 }
 const fmtDataISO = iso => (iso ? new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }) : '');
 ['#vaQ', '#vaSt', '#vaVend', '#vaMes'].forEach(id => $(id).addEventListener('input', renderVendasAdm));
@@ -1400,7 +1408,7 @@ function renderVendaAdm() {
   const PROXIMO = { rascunho: 'aguardando_sinal', aguardando_sinal: 'sinal_pago', sinal_pago: 'em_producao', em_producao: 'faturado', faturado: 'quitado' };
   const sugerido = PROXIMO[v.status] || opcoes[0];
   const d = v.datas || {};
-  const datas = [['Criada', fmtData(d.criadaEm)], ['Enviada', dBR(d.enviadaEm)], ['Sinal pago', dBR(d.sinalEm)], ['Em produção', dBR(d.producaoEm)], ['Faturada', dBR(d.faturadoEm)], ['Pagamento compensado', dBR(d.quitadoEm)], ['Cancelada', dBR(d.canceladoEm)], ['Devolvida', dBR(d.devolvidoEm)]].filter(x => x[1]);
+  const datas = [['Criada', fmtData(d.criadaEm)], ['Enviada', dBR(d.enviadaEm)], ['Sinal pago', dBR(d.sinalEm)], ['Em produção', dBR(d.producaoEm)], ['Faturada', dBR(d.faturadoEm)], ['Pago por inteiro', dBR(d.pagoIntegralEm)], ['Pagamento compensado', dBR(d.quitadoEm)], ['Cancelada', dBR(d.canceladoEm)], ['Devolvida', dBR(d.devolvidoEm)]].filter(x => x[1]);
   $('#vaBodyDet').innerHTML = `
     <div class="dsec">
       <div class="dsec__head"><h4>Status</h4>${vstPill(v.status)}</div>
@@ -1414,7 +1422,9 @@ function renderVendaAdm() {
         <button type="button" class="btn btn--primary" id="vaMudar">Mudar status</button>
       </div>
       ${datas.length ? `<p class="hint">${datas.map(([k, x]) => `${k}: <b>${esc(x)}</b>`).join(' · ')}</p>` : ''}
+      ${d.pagoIntegralEm && !['faturado', 'quitado', 'cancelado', 'devolvido'].includes(v.status) ? '<p class="hint">O cliente já pagou tudo. Quando a venda for marcada como faturada, ela vira "Quitado" sozinha.</p>' : ''}
     </div>
+    ${v.status !== 'rascunho' ? '<div class="dsec" id="vaCob"></div>' : ''}
     <div class="dsec">
       <h4>Cliente</h4>
       <div class="grid2">
@@ -1467,6 +1477,19 @@ function renderVendaAdm() {
       <button type="button" class="btn btn--danger-ghost btn--sm" data-va-del>Excluir esta venda</button>
     </div>` : ''}`;
   ajustarStatusForm();
+  if ($('#vaCob')) {
+    painelCobrancas($('#vaCob'), {
+      api, rota: '/api/admin/comercial', vendaId: v.id, interno: true, cliente: c, toast,
+      sessaoExpirou: r => { if (r.status === 401) { showLogin('Sua sessão expirou. Entre de novo.'); return true; } return false; },
+      onMudou: d => {
+        loadVendasAdm();
+        if (d.venda && va.aberta && d.venda.id === va.aberta.id && (d.venda.status !== va.aberta.status || d.venda.datas.pagoIntegralEm !== va.aberta.datas.pagoIntegralEm)) {
+          va.aberta = d.venda; renderVendaAdm();
+          toast(`Status da venda: ${VSTN[d.venda.status]}.`, 'ok');
+        }
+      },
+    });
+  }
 }
 function ajustarStatusForm() {
   const novo = $('#vaNovo') && $('#vaNovo').value;
@@ -1531,10 +1554,10 @@ async function excluirVendaAdm() {
 $('#vaCsv').addEventListener('click', () => {
   const list = vendasFiltradas();
   if (!list.length) return toast('Nenhuma venda com esse filtro.');
-  const rows = [['Criada em', 'Vendedor', 'Cliente', 'CPF/CNPJ', 'Telefone', 'E-mail', 'Origem do lead', 'Status', 'Forma de pagamento', 'Produtos', 'Rótulo, ANVISA e arte', 'Frete', 'Opção de frete', 'Total', 'Comissão', 'Comissão paga', 'Venda interna', 'Pagamento compensado em', 'Cancelada ou devolvida em', 'Motivo']];
+  const rows = [['Criada em', 'Vendedor', 'Cliente', 'CPF/CNPJ', 'Telefone', 'E-mail', 'Origem do lead', 'Status', 'Forma de pagamento', 'Produtos', 'Rótulo, ANVISA e arte', 'Frete', 'Opção de frete', 'Total', 'Recebido do cliente', 'Comissão', 'Comissão paga', 'Venda interna', 'Pagamento compensado em', 'Cancelada ou devolvida em', 'Motivo']];
   for (const v of list) {
     const c = v.cliente || {}, d = v.datas || {};
-    rows.push([dBR(fmtDataISO(d.criadaEm)), v.vendedorNome, c.nome, c.documento, c.contato, c.email, v.origemLead, VSTN[v.status], VFORMA[v.formaPagamento] || '', v.totais.produtos, v.totais.repasses, v.totais.frete || 0, (v.frete && v.frete.descricao) || '', v.totais.total,
+    rows.push([dBR(fmtDataISO(d.criadaEm)), v.vendedorNome, c.nome, c.documento, c.contato, c.email, v.origemLead, VSTN[v.status], VFORMA[v.formaPagamento] || '', v.totais.produtos, v.totais.repasses, v.totais.frete || 0, (v.frete && v.frete.descricao) || '', v.totais.total, (v.pagamento && v.pagamento.recebido) || 0,
       ['cancelado', 'devolvido'].includes(v.status) && !v.comissao.pago ? 0 : v.comissao.valor, v.comissao.pago || 0, v.vendaInterna ? 'sim' : 'não', dBR(d.quitadoEm), dBR(d.canceladoEm || d.devolvidoEm), v.motivo || '']);
   }
   baixarCSV(`vendas-${hojeArquivo()}.csv`, rows);
@@ -2044,7 +2067,37 @@ $('#cuImport').addEventListener('click', async () => {
    ========================================================= */
 const par = { data: null };
 const PAR_CAMPOS = ['impostoPct', 'rotuloAbsorvido', 'rotuloAbsorvidoMinQtd', 'margemMinimaPct', 'tetoDescontoPct', 'margemBaixaLimitePct', 'comissaoMargemBaixaPct', 'bonusPp', 'bonusMetaMensal'];
+const pg = { data: null };
+async function loadPagamentosCfg() {
+  const r = await api('/api/admin/comercial?r=cobranca-cfg');
+  if (!r.ok) return;
+  pg.data = r.data; renderPagamentosCfg();
+}
+function renderPagamentosCfg() {
+  const d = pg.data, c = d.cfg, f = $('#pgForm');
+  f.elements.handle.value = c.handle || '';
+  f.elements.sinalPct.value = moneyIn(c.sinalPct);
+  f.elements.pixChave.value = c.pix.chave || '';
+  f.elements.pixNome.value = c.pix.nome || '';
+  f.elements.pixCidade.value = c.pix.cidade || '';
+  f.elements.quitarAntesDeFaturar.checked = !!c.quitarAntesDeFaturar;
+  $('#pgAviso').innerHTML = d.configurado ? '' : '<p class="banner banner--warn">Falta a variável PAGAMENTOS_SECRET (32 caracteres ou mais) na Vercel. Sem ela, ninguém consegue gerar cobranças.</p>';
+  $('#pgStatus').innerHTML = `Segredo dos pagamentos: <b>${d.configurado ? 'configurado' : 'faltando'}</b> · Chave da API da InfinitePay: <b>${d.apiKey ? 'configurada' : 'não usada'}</b> · Avisos de pagamento chegam em <b>${esc(d.site)}/api/pagamento</b>`;
+}
+$('#pgForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target;
+  const body = { handle: f.elements.handle.value, sinalPct: f.elements.sinalPct.value, quitarAntesDeFaturar: f.elements.quitarAntesDeFaturar.checked, pix: { chave: f.elements.pixChave.value, nome: f.elements.pixNome.value, cidade: f.elements.pixCidade.value } };
+  const btn = $('#pgSave'); btn.disabled = true;
+  const r = await api('/api/admin/comercial?r=cobranca-cfg', { method: 'PUT', body });
+  btn.disabled = false;
+  if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
+  if (!r.ok) return toast(r.data.error || 'Erro ao salvar.', 'err');
+  pg.data = r.data; renderPagamentosCfg();
+  toast('Pagamentos salvos.', 'ok');
+});
 async function loadParametros() {
+  loadPagamentosCfg();
   const r = await api('/api/admin/comercial?r=parametros');
   if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
   if (!r.ok) return toast(r.data.error || 'Erro ao carregar parâmetros.', 'err');

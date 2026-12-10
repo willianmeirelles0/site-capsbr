@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pagamento | CapsBR</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0a2723">
+<link rel="icon" href="/assets/img/capsbr-logo-header.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+  :root{--teal:#14483f;--teal-2:#0e3631;--teal-soft:#e8f1ee;--bg:#f6f4ef;--line:#e6e1d8;--ink:#16201e;--muted:#6b716e;--green:#1f7a4d;--green-soft:#e6f4ec;--amber:#9a6700;--amber-soft:#fff6db;--red:#b42318}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font:15px/1.55 'Inter',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink);background:var(--bg);min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:32px 16px;-webkit-font-smoothing:antialiased}
+  [hidden]{display:none !important}
+  .logo{display:block;width:120px;height:30px;margin:0 auto 22px;background:var(--teal);-webkit-mask:url(/assets/img/capsbr-logo-branca-header.png) center/contain no-repeat;mask:url(/assets/img/capsbr-logo-branca-header.png) center/contain no-repeat}
+  .card{width:100%;max-width:460px;background:#fff;border:1px solid var(--line);border-radius:20px;padding:28px 24px;box-shadow:0 1px 2px rgba(16,24,22,.05),0 12px 32px -16px rgba(16,24,22,.18)}
+  .ref{font-size:12.5px;font-weight:600;color:var(--muted);letter-spacing:.02em;text-transform:uppercase}
+  h1{font-size:22px;letter-spacing:-.02em;margin:4px 0 2px}
+  .valor{font-size:34px;font-weight:700;letter-spacing:-.03em;margin:10px 0 18px}
+  .estado{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border-radius:14px;margin-bottom:18px;font-weight:500}
+  .estado--ok{background:var(--green-soft);color:var(--green)}
+  .estado--wait{background:var(--amber-soft);color:#6b4a00}
+  .estado--off{background:#eeece7;color:var(--muted)}
+  .estado b{display:block}
+  .btn{display:flex;align-items:center;justify-content:center;width:100%;height:50px;border-radius:999px;font:600 15px/1 inherit;font-family:inherit;border:0;cursor:pointer;text-decoration:none;background:var(--teal);color:#fff;transition:background .2s}
+  .btn:hover{background:var(--teal-2)}
+  .btn--ghost{background:#fff;color:var(--teal);border:1px solid #cfe3dc;margin-top:10px}
+  .btn--ghost:hover{background:var(--teal-soft)}
+  .qr{width:236px;max-width:100%;margin:4px auto 16px;padding:10px;border:1px solid var(--line);border-radius:14px;background:#fff}
+  .qr svg{display:block;width:100%;height:auto}
+  .codigo{width:100%;font:500 12px/1.45 'JetBrains Mono',ui-monospace,Menlo,monospace;word-break:break-all;padding:12px;border:1px solid var(--line);border-radius:12px;background:#fbfaf6;color:var(--ink);resize:none}
+  .muted{color:var(--muted);font-size:13.5px}
+  .passos{margin:16px 0 0 18px;color:var(--muted);font-size:13.5px}
+  .passos li{margin-bottom:4px}
+  .rodape{margin-top:22px;font-size:12px;color:var(--muted);text-align:center;max-width:460px}
+  .err{color:var(--red)}
+</style>
+</head>
+<body>
+<span class="logo" role="img" aria-label="CapsBR"></span>
+<main class="card" id="card" aria-live="polite"><p class="muted">Carregando o pagamento…</p></main>
+<p class="rodape">CapsBR Nutracêuticos. Este link é pessoal: não compartilhe. Dúvidas? Fale com quem te atendeu.</p>
+
+<script type="module">
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const brl = n => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const dBR = s => (s ? s.slice(0, 10).split('-').reverse().join('/') : '');
+const qs = new URLSearchParams(location.search);
+const card = $('#card');
+let tentativas = 0;
+
+function carregarQR() {
+  return new Promise((res, rej) => {
+    if (window.qrcode) return res(window.qrcode);
+    const s = document.createElement('script');
+    s.src = '/assets/vendor/qrcode.min.js';
+    s.onload = () => res(window.qrcode); s.onerror = rej;
+    document.head.append(s);
+  });
+}
+async function copiar(txt) {
+  try { await navigator.clipboard.writeText(txt); return true; } catch {
+    const t = $('#codigo'); if (!t) return false;
+    t.select(); try { return document.execCommand('copy'); } catch { return false; }
+  }
+}
+
+async function buscar() {
+  const p = new URLSearchParams({ r: 'status', c: qs.get('c') || '', t: qs.get('t') || '' });
+  for (const k of ['transaction_nsu', 'slug', 'invoice_slug', 'receipt_url']) if (qs.get(k)) p.set(k, qs.get(k));
+  const r = await fetch('/api/pagamento?' + p, { cache: 'no-store' }).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  return { ok: !!(r && r.ok), d };
+}
+
+function cabecalho(d) {
+  return `<p class="ref">Pedido CapsBR ${esc(d.ref)}</p><h1>${esc(d.descricao)}</h1><p class="valor">${brl(d.valor)}</p>`;
+}
+
+async function render() {
+  const { ok, d } = await buscar();
+  if (!ok) {
+    card.innerHTML = `<h1>Link indisponível</h1><p class="muted mt">${esc(d.error || 'Não foi possível abrir este pagamento.')} Confira o link ou fale com quem te atendeu.</p>`;
+    return;
+  }
+  if (d.status === 'pago') {
+    card.innerHTML = `${cabecalho(d)}<div class="estado estado--ok"><span>✓</span><span><b>Pagamento confirmado</b>Recebemos em ${dBR(d.pagoData)}. Obrigado! Quem te atendeu já pode seguir com o seu pedido.</span></div>
+      ${d.recibo ? `<a class="btn btn--ghost" href="${esc(d.recibo)}" target="_blank" rel="noopener noreferrer">Ver comprovante</a>` : ''}`;
+    return;
+  }
+  if (d.status === 'cancelada') {
+    card.innerHTML = `${cabecalho(d)}<div class="estado estado--off"><span><b>Cobrança cancelada</b>Este pagamento não vale mais. Fale com quem te atendeu para receber o link certo.</span></div>`;
+    return;
+  }
+  if (d.metodo === 'pix' && d.pix) {
+    card.innerHTML = `${cabecalho(d)}
+      <div class="qr" id="qr" aria-label="QR Code do Pix"></div>
+      <textarea class="codigo" id="codigo" rows="5" readonly aria-label="Pix copia e cola">${esc(d.pix.codigo)}</textarea>
+      <button class="btn" id="copiar" style="margin-top:12px">Copiar Pix copia e cola</button>
+      <ol class="passos"><li>Abra o app do seu banco e escolha pagar com Pix.</li><li>Leia o QR Code ou cole o código.</li><li>Confira o recebedor: <b>${esc(d.pix.nome)}</b>.</li><li>Depois de pagar, envie o comprovante para quem te atendeu.</li></ol>`;
+    $('#copiar').addEventListener('click', async () => { const b = $('#copiar'); b.textContent = (await copiar(d.pix.codigo)) ? 'Código copiado' : 'Copie o código acima'; });
+    try { const q = (await carregarQR())(0, 'M'); q.addData(d.pix.codigo); q.make(); $('#qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch { $('#qr').hidden = true; }
+    return;
+  }
+  if (d.confirmando) {
+    card.innerHTML = `${cabecalho(d)}<div class="estado estado--wait"><span>…</span><span><b>Confirmando o seu pagamento</b>Isso costuma levar poucos segundos. Pode deixar esta página aberta.</span></div>`;
+    if (++tentativas <= 8) setTimeout(render, 5000);
+    else card.insertAdjacentHTML('beforeend', '<p class="muted">Ainda não recebemos a confirmação. Se você já pagou, envie o comprovante para quem te atendeu.</p>');
+    return;
+  }
+  card.innerHTML = `${cabecalho(d)}<div class="estado estado--wait"><span><b>Aguardando pagamento</b>Pague com cartão de crédito ou Pix pela InfinitePay.</span></div>
+    ${d.checkout ? `<a class="btn" href="${esc(d.checkout)}" rel="noopener noreferrer">Pagar agora</a>` : ''}`;
+}
+render();
+</script>
+</body>
+</html>

@@ -198,7 +198,7 @@
           <input type="month" id="vaMes" class="sel-sm" aria-label="Mês" title="Vendas criadas ou quitadas no mês">
         </div>
         <div class="cu-sum" id="vaSum"></div>
-        <div class="table-wrap"><table class="table"><thead><tr><th>Cliente</th><th>Vendedor</th><th>Status</th><th class="num">Total</th><th class="num">Comissão</th><th>Datas</th><th class="c-act"></th></tr></thead><tbody id="vaBody"></tbody></table></div>
+        <div class="table-wrap"><table class="table"><thead><tr><th>Cliente</th><th>Vendedor</th><th>Status</th><th class="num">Total</th><th class="num">Recebido</th><th class="num">Comissão</th><th>Datas</th><th class="c-act"></th></tr></thead><tbody id="vaBody"></tbody></table></div>
         <p class="empty" id="vaEmpty" hidden>Nenhuma venda com esse filtro.</p>
       </div>
     </section>
@@ -266,6 +266,24 @@
         <h3 class="mt">Por fornecedor</h3>
         <div class="table-wrap"><table class="table"><thead><tr><th>Fornecedor</th><th class="num">Acréscimo sobre o custo</th><th class="num">Comissão</th><th>Absorve o design do rótulo</th><th>Vendedor pode dar desconto</th></tr></thead><tbody id="parForn"></tbody></table></div>
         <p class="hint">Cada produto também pode ter comissão fixa, desconto máximo próprio ou ser bloqueado para o vendedor, na aba Custos e comissões.</p>
+      </form>
+      <form class="card" id="pgForm">
+        <div class="card__head">
+          <div><h3>Pagamentos do cliente</h3><p class="muted">Cobranças geradas na venda, por você ou pelo vendedor: link da InfinitePay (cartão ou Pix, confirmado sozinho) ou Pix direto na conta da CapsBR (você confirma o recebimento).</p></div>
+          <button class="btn btn--primary" type="submit" id="pgSave">Salvar pagamentos</button>
+        </div>
+        <div id="pgAviso"></div>
+        <div class="grid3">
+          <label class="field"><span>InfiniteTag</span><div class="affix affix--pre"><em>$</em><input type="text" name="handle" maxlength="40" autocomplete="off"></div><small class="help">O nome da conta na InfinitePay, sem o $.</small></label>
+          <label class="field"><span>Sinal padrão</span><div class="affix"><input type="text" inputmode="decimal" name="sinalPct"><em>%</em></div><small class="help">Percentual do total sugerido como sinal.</small></label>
+          <span></span>
+          <label class="field"><span>Chave Pix <i class="opt">para o Pix direto</i></span><input type="text" name="pixChave" maxlength="80" autocomplete="off"><small class="help">CNPJ, e-mail, telefone (+55) ou chave aleatória. Vazio desliga o Pix direto.</small></label>
+          <label class="field"><span>Nome do recebedor</span><input type="text" name="pixNome" maxlength="25"><small class="help">Como aparece no banco do cliente (até 25 letras).</small></label>
+          <label class="field"><span>Cidade do recebedor</span><input type="text" name="pixCidade" maxlength="15"></label>
+        </div>
+        <label class="switch-row mt"><input type="checkbox" name="quitarAntesDeFaturar"><span class="switch"></span><span><b>Quitar assim que o cliente pagar tudo, mesmo antes de faturar</b><small>Desligado (recomendado): o pedido pago por inteiro fica marcado como pago e vira "Quitado" sozinho quando for faturado. Ligado: vira "Quitado" na hora do pagamento, e a comissão libera pela data do pagamento.</small></span></label>
+        <p class="hint">Juros do parcelamento no cartão: sempre com o cliente. Todo link da InfinitePay sai com essa regra, e ela não muda aqui.</p>
+        <p class="hint" id="pgStatus"></p>
       </form>
     </section>
 

@@ -13,6 +13,10 @@
    DELETE ?r=vendas&id=..              → apaga um rascunho
    GET    ?r=comissoes                 → conta-corrente de comissões dele
    GET    ?r=extrato[&de=..&ate=..]    → extrato de comissões dele, com saldo
+   GET    ?r=cobrancas&venda=..        → cobranças ao cliente de uma venda dele
+   POST   ?r=cobrancas { vendaId, tipo, metodo, valor, descricao } → gera link InfinitePay ou Pix
+   POST   ?r=cobranca-cancelar { id } / ?r=cobranca-verificar { id }
+          (verificar só consulta a InfinitePay: o vendedor nunca confirma pagamento)
 
    Nenhuma resposta daqui traz custo, fornecedor ou margem: os dados passam
    por visaoVendedor / resumoPedidoVendedor / propostaParaVendedor, que só
@@ -27,6 +31,10 @@ import { getCustos, getParams, analisarProduto, visaoVendedor, calcularPedido, r
 import { parseItensVendedor, montarPropostaVendedor, propostaParaVendedor, isDoVendedor, linkLiberado } from '../_lib/propvendedor.js';
 import { getVenda, saveVenda, deleteVenda, listVendas, montarVenda, mudarStatus, vendaParaVendedor } from '../_lib/vendas.js';
 import { montarConta, getDadosComissao, contaParaVendedor, comissaoDaVenda, valorPagoDe, hojeSP, montarExtrato } from '../_lib/comissoes.js';
+import {
+  listCobrancas, cobrancasDaVenda, resumoPagamento, painelCobrancas, criarCobranca, cancelarCobranca, getCobranca,
+  processarInfinitePay, cobrancaView, baseUrl, ErroPagamento,
+} from '../_lib/cobrancas.js';
 
 const rota = req => new URL(req.url).searchParams.get('r') || '';
 const idDe = req => new URL(req.url).searchParams.get('id') || '';
@@ -34,7 +42,7 @@ const readBody = async req => { try { return await req.json(); } catch { return 
 const dele = (doc, user) => isDoVendedor(doc) && doc.vendedorId === user.id;
 const minha = (venda, user) => !!venda && venda.vendedorId === user.id;
 const ator = user => ({ tipo: 'vendedor', id: user.id, nome: user.nome });
-const verVenda = v => vendaParaVendedor(v, { comissao: comissaoDaVenda(v) });
+const verVenda = (v, cobs = []) => ({ ...vendaParaVendedor(v, { comissao: comissaoDaVenda(v) }), pagamento: resumoPagamento(v, cobs) });
 
 async function contaDo(user) {
   const [vendas, dados, params] = await Promise.all([listVendas(), getDadosComissao(user.id), getParams()]);
@@ -73,10 +81,15 @@ export const GET = vendedorOnly(async (req, { user }) => {
     if (id) {
       const v = await getVenda(id);
       if (!minha(v, user)) return json({ error: 'Venda não encontrada.' }, 404);
-      return json(verVenda(v));
+      return json(verVenda(v, await cobrancasDaVenda(v.id)));
     }
-    const vendas = (await listVendas()).filter(v => minha(v, user)).map(verVenda);
-    return json({ vendas });
+    const [todas, cobs] = await Promise.all([listVendas(), listCobrancas()]);
+    return json({ vendas: todas.filter(v => minha(v, user)).map(v => verVenda(v, cobs)) });
+  }
+  if (r === 'cobrancas') {
+    const v = await getVenda(new URL(req.url).searchParams.get('venda'));
+    if (!minha(v, user)) return json({ error: 'Venda não encontrada.' }, 404);
+    return json(await painelCobrancas(v, baseUrl(req)));
   }
   if (r === 'comissoes') return json(contaParaVendedor(await contaDo(user)));
   if (r === 'extrato') {
@@ -106,7 +119,7 @@ async function salvarVenda(req, user, existing) {
   if (res.error) return json({ error: res.error, calculo: res.calculo ? resumoPedidoVendedor(res.calculo) : undefined }, res.status || 422);
   await saveVenda(res.doc);
   await audit({ ator: atorDe(user), acao: existing ? 'venda.editar' : 'venda.criar', alvo: res.doc.id, detalhe: res.doc.aprovacao && res.doc.aprovacao.status === 'pendente' ? 'pedido de desconto' : (proposta ? `da proposta ${proposta.id}` : '') });
-  return json(verVenda(res.doc), existing ? 200 : 201);
+  return json(verVenda(res.doc, await cobrancasDaVenda(res.doc.id)), existing ? 200 : 201);
 }
 
 async function salvar(req, user, existing) {
@@ -149,7 +162,35 @@ export const POST = vendedorOnly(async (req, { user }) => {
     if (res.error) return json({ error: res.error }, res.status || 409);
     await saveVenda(res.doc);
     await audit({ ator: atorDe(user), acao: `venda.status.${novo}`, alvo: v.id, detalhe: novo === 'cancelado' ? res.doc.motivo : '' });
-    return json(verVenda(res.doc));
+    return json(verVenda(res.doc, await cobrancasDaVenda(v.id)));
+  }
+  if (r === 'cobrancas') {
+    const body = await readBody(req) || {};
+    const v = await getVenda(String(body.vendaId || ''));
+    if (!minha(v, user)) return json({ error: 'Venda não encontrada.' }, 404);
+    const res = await criarCobranca({ venda: v, body, ator: ator(user), base: baseUrl(req) });
+    if (res.error) return json({ error: res.error }, res.status || 422);
+    await audit({ ator: atorDe(user), acao: 'cobranca.criar', alvo: `venda ${v.id}`, detalhe: `cobrança ${res.cob.id}, ${res.cob.tipo}, ${res.cob.metodo}` });
+    return json({ cobranca: cobrancaView(res.cob, baseUrl(req)), aviso: res.aviso, ...(await painelCobrancas(v, baseUrl(req))) }, 201);
+  }
+  if (r === 'cobranca-cancelar' || r === 'cobranca-verificar') {
+    const body = await readBody(req) || {};
+    const cob = await getCobranca(String(body.id || ''));
+    if (!cob || cob.vendedorId !== user.id) return json({ error: 'Cobrança não encontrada.' }, 404);
+    const v = await getVenda(cob.vendaId);
+    if (!minha(v, user)) return json({ error: 'Cobrança não encontrada.' }, 404);
+    if (r === 'cobranca-cancelar') {
+      const res = await cancelarCobranca(cob, ator(user));
+      if (res.error) return json({ error: res.error }, res.status || 409);
+      await audit({ ator: atorDe(user), acao: 'cobranca.cancelar', alvo: `venda ${v.id}`, detalhe: `cobrança ${cob.id}` });
+    } else {
+      let res;
+      try { res = await processarInfinitePay(cob, {}, { origem: 'vendedor' }); } catch (err) { if (err instanceof ErroPagamento) return json({ error: err.message }, 502); throw err; }
+      if (res.estado === 'pago') await audit({ ator: { tipo: 'sistema', id: 'infinitepay', nome: 'InfinitePay' }, acao: 'cobranca.paga', alvo: `venda ${v.id}`, detalhe: `cobrança ${cob.id} (verificação do vendedor)` });
+      const p = await painelCobrancas(await getVenda(v.id), baseUrl(req));
+      return json({ estado: res.estado, ...p });
+    }
+    return json(await painelCobrancas(v, baseUrl(req)));
   }
   return json({ error: 'Rota desconhecida.' }, 404);
 }, { mutating: true });

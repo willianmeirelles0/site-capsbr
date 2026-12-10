@@ -359,3 +359,38 @@ input:focus,select:focus,textarea:focus{border-color:var(--teal);box-shadow:0 0 
 .enc-regra small{display:block;color:var(--muted);margin-top:2px}
 .enc-form{display:grid;grid-template-columns:200px minmax(0,1fr);gap:14px;align-items:start}
 @media (max-width:900px){.enc-form{grid-template-columns:1fr}}
+
+/* ---------- pagamentos do cliente (Fase 3) ---------- */
+.cob .vsub{font-size:14px;margin-bottom:10px}
+.cob__sum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.cob__sum > div{background:#fbfaf6;border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.cob__sum span{font-size:11.5px;color:var(--muted);font-weight:600}
+.cob__sum b{font-size:16px}
+.cob__sum b.ok{color:var(--green)}
+.cob__list{list-style:none;display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
+.cob__item{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:#fff}
+.cob__item.is-off{opacity:.6}
+.cob__item .banner{margin:10px 0 0}
+.cob__top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.cob__val{font-size:16px;white-space:nowrap}
+.cob__acts{justify-content:flex-start;flex-wrap:wrap;gap:6px;margin-top:10px}
+.cob__receber{display:grid;grid-template-columns:160px 1fr auto auto;gap:10px;margin-top:12px;align-items:end}
+.cob__qr{display:grid;grid-template-columns:180px 1fr;gap:14px;margin-top:12px;align-items:start}
+.cob__qrimg{background:#fff;border:1px solid var(--line);border-radius:10px;padding:6px}
+.cob__qrimg svg{display:block;width:100%;height:auto}
+.cob__qr textarea{font-size:11.5px;word-break:break-all;margin-top:6px}
+.cob__form{border-top:1px dashed var(--line-2);padding-top:14px}
+.cob__tipos{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-top:6px}
+.cob__op{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line-2);border-radius:12px;padding:10px 12px;cursor:pointer;background:#fff}
+.cob__op:has(input:checked){border-color:var(--teal);background:var(--teal-soft)}
+.cob__op:has(input:disabled){opacity:.5;cursor:not-allowed}
+.cob__op input{margin-top:3px;accent-color:var(--teal)}
+.cob__op span{display:flex;flex-direction:column;gap:1px}
+.cob__op small{font-size:12px;color:var(--muted)}
+.cob-rec{font-size:12px;color:var(--muted)}
+.cob-rec.is-ok{color:var(--green);font-weight:600}
+@media (max-width:620px){
+  .cob__sum{grid-template-columns:1fr 1fr}
+  .cob__receber,.cob__qr{grid-template-columns:1fr}
+  .cob__qrimg{max-width:220px}
+}

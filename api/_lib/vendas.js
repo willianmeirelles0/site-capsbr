@@ -221,7 +221,7 @@ export function vendaParaVendedor(doc, { comissao } = {}) {
     aprovacao: doc.aprovacao ? { status: doc.aprovacao.status, justificativa: doc.aprovacao.justificativa || '', nota: doc.aprovacao.nota || '' } : null,
     motivo: doc.motivo || '',
     datas: doc.datas,
-    historico: (doc.historico || []).map(h => ({ status: h.status, em: h.em, quem: h.por && h.por.tipo === 'admin' ? 'CapsBR' : 'Você', nota: h.nota || '' })),
+    historico: (doc.historico || []).map(h => ({ status: h.status, em: h.em, quem: h.por && h.por.tipo === 'admin' ? 'CapsBR' : h.por && h.por.tipo === 'sistema' ? (h.por.nome || 'Sistema') : 'Você', nota: h.nota || '' })),
     pendencias: doc.status === 'rascunho' ? pendenciasParaEnviar(doc) : [],
   };
 }
