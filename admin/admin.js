@@ -4,6 +4,7 @@
    e grava no servidor (PUT /api/admin/catalog).
    ========================================================= */
 import { TIPOS, ROTULO_QTYS, DESTAQUES, LIMITS, clean, slugify, toNumber, brl, maxDiscount, normalizeProduct, normalizeCatalog } from './validate.js';
+import { baixarCSV, baixarJSON, imprimir, periodo, periodoTxt, extratoCSV, extratoHtml, hojeArquivo } from './relatorio.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1061,6 +1062,7 @@ async function loadEquipe() {
     <td>${fmtData(u.criadoEm)}</td>
     <td><div class="acts">
       <button class="btn btn--sm btn--ghost" data-eq="senha">Redefinir senha</button>
+      <button class="btn btn--sm btn--ghost" data-eq="saida">Encerramento</button>
       ${u.ativo ? '<button class="btn btn--sm btn--danger-ghost" data-eq="off">Desativar</button>' : '<button class="btn btn--sm btn--ghost" data-eq="on">Reativar</button>'}
     </div></td></tr>`).join('');
 }
@@ -1090,6 +1092,7 @@ $('#eqNewBtn').addEventListener('click', async () => {
 $('#eqBody').addEventListener('click', async e => {
   const b = e.target.closest('[data-eq]'); if (!b) return;
   const u = eq.list.find(x => x.id === b.closest('tr').dataset.id); if (!u) return;
+  if (b.dataset.eq === 'saida') return abrirEncerramento(u.id);
   let body, msg;
   if (b.dataset.eq === 'off') {
     const ok = await modal({ title: 'Desativar vendedor?', html: `<p><b>${esc(u.nome)}</b> perde o acesso na hora, inclusive em sessões abertas. O histórico dele continua guardado e dá para reativar depois.</p>`, ok: 'Desativar', danger: true });
@@ -1452,7 +1455,17 @@ function renderVendaAdm() {
     <div class="dsec">
       <h4>Histórico</h4>
       <ul class="va-hist">${(v.historico || []).slice().reverse().map(h => `<li>${vstPill(h.status)} <small>${fmtData(h.em)} · ${esc(h.por && h.por.tipo === 'admin' ? 'Admin' : (h.por && h.por.nome) || '')}${h.data ? ' · compensado em ' + dBR(h.data) : ''}</small>${h.nota ? `<br><small>${esc(h.nota)}</small>` : ''}</li>`).join('')}</ul>
-    </div>`;
+    </div>
+    <div class="dsec">
+      <h4>Dados do cliente (LGPD)</h4>
+      ${v.anonimizadaEm ? `<p class="hint">Cliente anonimizado em ${fmtData(v.anonimizadaEm)}. Valores, datas e comissão continuam guardados.</p>` : `<p class="hint">Os dados pessoais são da CapsBR. Se o cliente pedir, exporte o que existe sobre ele ou anonimize. A anonimização vale para todas as vendas do mesmo CPF/CNPJ e só é possível depois que todas forem quitadas, canceladas ou devolvidas. Não dá para desfazer.</p>
+      <div class="acts"><button type="button" class="btn btn--ghost btn--sm" data-lgpd="exportar">Exportar dados do cliente</button><button type="button" class="btn btn--danger-ghost btn--sm" data-lgpd="anonimizar">Anonimizar cliente</button></div>`}
+    </div>
+    ${v.status === 'rascunho' || (v.status === 'cancelado' && !v.comissao.pago) ? `<div class="dsec">
+      <h4>Excluir venda</h4>
+      <p class="hint">Para vendas de teste ou lançadas por engano. Some da lista do vendedor e das comissões. Não dá para desfazer.</p>
+      <button type="button" class="btn btn--danger-ghost btn--sm" data-va-del>Excluir esta venda</button>
+    </div>` : ''}`;
   ajustarStatusForm();
 }
 function ajustarStatusForm() {
@@ -1467,6 +1480,9 @@ $('#vaBodyDet').addEventListener('change', e => {
 });
 $('#vaBodyDet').addEventListener('click', async e => {
   if (e.target.closest('[data-go-aprov]')) { fecharVendaAdm(); go('aprovacoes'); return; }
+  const lg = e.target.closest('[data-lgpd]');
+  if (lg) return acaoLgpd(lg.dataset.lgpd);
+  if (e.target.closest('[data-va-del]')) return excluirVendaAdm();
   if (!e.target.closest('#vaMudar')) return;
   const v = va.aberta, novo = $('#vaNovo').value, data = $('#vaData').value, motivo = $('#vaMotivo').value.trim();
   if (novo === 'quitado' && !data) return toast('Informe a data em que o pagamento compensou.', 'err');
@@ -1486,6 +1502,44 @@ $('#vaBodyDet').addEventListener('click', async e => {
   toast(`Status alterado para ${VSTN[r.data.status]}.`, 'ok');
   loadVendasAdm();
 });
+async function acaoLgpd(acao) {
+  const v = va.aberta; if (!v) return;
+  if (acao === 'exportar') {
+    const r = await api(`/api/admin/comercial?r=lgpd&venda=${encodeURIComponent(v.id)}`);
+    if (!r.ok) return toast(r.data.error || 'Não foi possível exportar.', 'err');
+    baixarJSON(`dados-cliente-${hojeArquivo()}.json`, r.data);
+    return toast(`Arquivo gerado com ${r.data.vendas.length} ${r.data.vendas.length === 1 ? 'venda' : 'vendas'}.`, 'ok');
+  }
+  const ok = await modal({
+    title: 'Anonimizar o cliente?', danger: true, ok: 'Anonimizar',
+    html: `<p>Nome, CPF/CNPJ, telefone, e-mail e observação de <b>${esc(v.cliente.nome || '')}</b> são apagados em todas as vendas do mesmo CPF/CNPJ, e o nome some das propostas ligadas a elas. Valores, datas e comissões continuam.</p><p class="help">Não dá para desfazer. Se precisar entregar os dados ao cliente, exporte antes.</p>`,
+  });
+  if (!ok) return;
+  const r = await api('/api/admin/comercial?r=lgpd-anonimizar', { method: 'POST', body: { vendaId: v.id } });
+  if (!r.ok) return toast(r.data.error || 'Não foi possível anonimizar.', 'err');
+  va.aberta = r.data.venda; renderVendaAdm();
+  toast(`Cliente anonimizado em ${r.data.vendas} ${r.data.vendas === 1 ? 'venda' : 'vendas'}.`, 'ok');
+  loadVendasAdm();
+}
+async function excluirVendaAdm() {
+  const v = va.aberta; if (!v) return;
+  if (!(await modal({ title: 'Excluir a venda?', danger: true, ok: 'Excluir', html: `<p>A venda de <b>${esc(v.cliente.nome || '')}</b> (${esc(VSTN[v.status])}) é apagada de vez.</p>` }))) return;
+  const r = await api(`/api/admin/comercial?r=vendas&id=${encodeURIComponent(v.id)}`, { method: 'DELETE' });
+  if (!r.ok) return toast(r.data.error || 'Não foi possível excluir.', 'err');
+  fecharVendaAdm(); toast('Venda excluída.'); loadVendasAdm();
+}
+$('#vaCsv').addEventListener('click', () => {
+  const list = vendasFiltradas();
+  if (!list.length) return toast('Nenhuma venda com esse filtro.');
+  const rows = [['Criada em', 'Vendedor', 'Cliente', 'CPF/CNPJ', 'Telefone', 'E-mail', 'Origem do lead', 'Status', 'Forma de pagamento', 'Produtos', 'Rótulo, ANVISA e arte', 'Frete', 'Opção de frete', 'Total', 'Comissão', 'Comissão paga', 'Venda interna', 'Pagamento compensado em', 'Cancelada ou devolvida em', 'Motivo']];
+  for (const v of list) {
+    const c = v.cliente || {}, d = v.datas || {};
+    rows.push([dBR(fmtDataISO(d.criadaEm)), v.vendedorNome, c.nome, c.documento, c.contato, c.email, v.origemLead, VSTN[v.status], VFORMA[v.formaPagamento] || '', v.totais.produtos, v.totais.repasses, v.totais.frete || 0, (v.frete && v.frete.descricao) || '', v.totais.total,
+      ['cancelado', 'devolvido'].includes(v.status) && !v.comissao.pago ? 0 : v.comissao.valor, v.comissao.pago || 0, v.vendaInterna ? 'sim' : 'não', dBR(d.quitadoEm), dBR(d.canceladoEm || d.devolvidoEm), v.motivo || '']);
+  }
+  baixarCSV(`vendas-${hojeArquivo()}.csv`, rows);
+});
+
 $('#vaForm').addEventListener('submit', async e => {
   e.preventDefault();
   const v = va.aberta; if (!v) return;
@@ -1553,6 +1607,18 @@ async function abrirComissoes(vid, data) {
   $('#coLista').hidden = true;
   $('#coDet').hidden = false;
   renderComissoes();
+  loadExtratoAdm();
+}
+async function loadExtratoAdm() {
+  const d = co.det; if (!d) return;
+  const seq = co.exSeq = (co.exSeq || 0) + 1;
+  const r = await api(`/api/admin/comercial?r=extrato&vendedor=${encodeURIComponent(d.vendedor.id)}&de=${encodeURIComponent(co.exDe || '')}&ate=${encodeURIComponent(co.exAte || '')}`);
+  if (seq !== co.exSeq || !$('#coExBody')) return;
+  if (!r.ok) { $('#coExBody').innerHTML = `<tr><td colspan="5" class="err">${esc(r.data.error || 'Erro ao carregar o extrato.')}</td></tr>`; return; }
+  const e = co.ex = r.data, t = e.totais, neg = n => (n < 0 ? 'neg' : '');
+  $('#coExSum').innerHTML = `<span>${esc(periodoTxt(e))}</span><span>Saldo anterior <b>${brl(e.saldoInicial)}</b></span><span>Créditos <b>${brl(t.creditos)}</b></span><span>Débitos <b>${brl(t.debitos)}</b></span><span>Pagamentos <b>${brl(t.pagamentos)}</b></span><span>Saldo final <b class="${neg(e.saldoFinal)}">${brl(e.saldoFinal)}</b></span>${t.previstas ? `<span>Previstas fora do saldo <b>${brl(t.previstas)}</b></span>` : ''}`;
+  $('#coExBody').innerHTML = (e.de ? `<tr><td>${dBR(e.de)}</td><td class="muted">Saldo anterior</td><td></td><td class="num ${neg(e.saldoInicial)}">${brl(e.saldoInicial)}</td><td></td></tr>` : '')
+    + (e.linhas.length ? e.linhas.map(l => `<tr><td>${dBR(l.data)}</td><td>${esc(l.descricao)}${l.obs ? `<br><small class="muted">${esc(l.obs)}</small>` : ''}</td><td class="num ${neg(l.valor)}">${brl(l.valor)}</td><td class="num ${neg(l.saldo)}"><b>${brl(l.saldo)}</b></td><td>${l.tipo === 'pagamento' || l.situacao === 'paga' ? '' : dBR(l.pagarAte)}</td></tr>`).join('') : '<tr><td colspan="5" class="muted">Nenhuma movimentação no período.</td></tr>');
 }
 function fecharComissoes() { co.det = null; $('#coDet').hidden = true; $('#coLista').hidden = false; loadComissoes(); }
 function renderComissoes() {
@@ -1597,6 +1663,17 @@ function renderComissoes() {
       </tbody></table></div>
     </div>
     <div class="card">
+      <div class="card__head"><div><h3>Extrato</h3><p class="muted">Lançamentos e pagamentos em ordem de data, com o saldo depois de cada linha. É o mesmo extrato que o vendedor vê, mais a observação dos pagamentos.</p></div>
+        <div class="acts"><button class="btn btn--ghost btn--sm" id="coExCsv">Baixar CSV</button><button class="btn btn--ghost btn--sm" id="coExPdf">Imprimir ou PDF</button></div></div>
+      <div class="ex-per">
+        <div class="seg" id="coExAtalho"><button data-p="tudo">Tudo</button><button data-p="mes">Este mês</button><button data-p="ant">Mês passado</button><button data-p="ano">Este ano</button></div>
+        <label class="field"><span>De</span><input type="date" id="coExDe" value="${esc(co.exDe || '')}"></label>
+        <label class="field"><span>Até</span><input type="date" id="coExAte" value="${esc(co.exAte || '')}"></label>
+      </div>
+      <div class="cu-sum" id="coExSum"></div>
+      <div class="table-wrap"><table class="table"><thead><tr><th>Data</th><th>Descrição</th><th class="num">Valor</th><th class="num">Saldo</th><th>Pagar até</th></tr></thead><tbody id="coExBody"></tbody></table></div>
+    </div>
+    <div class="card">
       <h3>Ajustes manuais</h3>
       <p class="muted">Crédito (valor positivo) ou desconto (valor negativo) na conta do vendedor. Entra no pagamento seguindo o calendário, pela data de hoje.</p>
       <div class="co-aj">
@@ -1616,11 +1693,18 @@ function renderComissoes() {
       </tbody></table></div><p class="hint">Só o último pagamento pode ser desfeito.</p>` : '<p class="muted">Nenhum pagamento registrado ainda.</p>'}
     </div>`;
 }
-$('#coDet').addEventListener('change', e => { if (e.target.id === 'coData' && e.target.value) abrirComissoes(co.det.vendedor.id, e.target.value); });
+$('#coDet').addEventListener('change', e => {
+  if (e.target.id === 'coData' && e.target.value) abrirComissoes(co.det.vendedor.id, e.target.value);
+  if (e.target.id === 'coExDe' || e.target.id === 'coExAte') { co.exDe = $('#coExDe').value; co.exAte = $('#coExAte').value; loadExtratoAdm(); }
+});
 $('#coDet').addEventListener('click', async e => {
   const d = co.det; if (!d) return;
   const vid = d.vendedor.id;
   if (e.target.closest('[data-co-back]')) return fecharComissoes();
+  const at = e.target.closest('#coExAtalho [data-p]');
+  if (at) { const p = periodo(at.dataset.p); co.exDe = p.de; co.exAte = p.ate; $('#coExDe').value = p.de; $('#coExAte').value = p.ate; return loadExtratoAdm(); }
+  if (e.target.closest('#coExCsv') && co.ex) return baixarCSV(`extrato-${d.vendedor.nome.replace(/[^\p{L}\d]+/gu, '-').toLowerCase()}-${hojeArquivo()}.csv`, extratoCSV(co.ex));
+  if (e.target.closest('#coExPdf') && co.ex) { if (!imprimir({ titulo: 'Extrato de comissões', subtitulo: `${d.vendedor.nome} · ${periodoTxt(co.ex)}`, html: extratoHtml(co.ex) })) toast('O navegador bloqueou a janela. Libere pop-ups para este site.', 'err'); return; }
   if (e.target.closest('#coPagar')) {
     const p = d.proposta;
     const ok = await modal({ title: 'Registrar pagamento?', html: `<p>${esc(d.vendedor.nome)} recebe <b>${brl(p.total)}</b> no pagamento de ${dBR(p.data)}.${p.compensado ? ` Já descontado ${brl(p.compensado)} de débito.` : ''}</p><p class="help">Registre depois de fazer a transferência. Dá para desfazer o último pagamento.</p>`, ok: 'Registrar' });
@@ -1991,4 +2075,115 @@ $('#parForm').addEventListener('submit', async e => {
   par.data = r.data; renderParametros();
   cu.data = null; cu.baseJSON = ''; // força recálculo da aba de custos
   toast('Parâmetros salvos. Valores fora da faixa voltaram ao padrão.', 'ok');
+});
+
+/* =========================================================
+   EQUIPE · encerramento do vendedor e extrato final
+   ========================================================= */
+const enc = { s: null };
+async function abrirEncerramento(vid) {
+  const r = await api(`/api/admin/comercial?r=encerramento&vendedor=${encodeURIComponent(vid)}`);
+  if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
+  if (!r.ok) return toast(r.data.error || 'Erro ao abrir.', 'err');
+  enc.s = r.data;
+  renderEncerramento();
+  $('#encDet').hidden = false;
+  $('#encDet').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function aPagarPorData(conta) {
+  const m = new Map();
+  for (const l of conta.lancamentos) if (l.aberto > 0) m.set(l.dataPagamento, (m.get(l.dataPagamento) || 0) + l.aberto);
+  return [...m].sort((a, b) => a[0].localeCompare(b[0]));
+}
+function renderEncerramento() {
+  const s = enc.s, c = s.conta, t = c.totais, e = s.encerramento;
+  const prev = s.vendasAndamento.reduce((x, v) => x + v.comissao, 0);
+  const cards = `<div class="co-cards">
+      <div><span>Já pago</span><b>${brl(t.paga)}</b></div>
+      <div><span>A pagar</span><b>${brl(t.liberada)}</b><small>Liberado, segue o calendário.</small></div>
+      <div><span>Débito</span><b class="${t.debito ? 'neg' : ''}">${brl(t.debito)}</b><small>${t.debito ? 'Fica registrado para acerto.' : 'Nenhum.'}</small></div>
+      <div><span>Vendas em andamento</span><b>${s.vendasAndamento.length}</b><small>Comissão prevista ${brl(prev)}.</small></div>
+    </div>`;
+  if (!e) {
+    $('#encDet').innerHTML = `<div class="card">
+      <div class="card__head"><div><h3>Encerrar ${esc(s.vendedor.nome)}</h3><p class="muted">Corta o acesso na hora, guarda a data de saída e a regra das vendas em andamento, e gera o extrato final para assinatura. O vendedor não é apagado e dá para desfazer.</p></div><button class="icon-btn" data-enc-x title="Fechar">✕</button></div>
+      ${cards}
+      <div class="enc-form mt">
+        <label class="field"><span>Data de saída</span><input type="date" id="encData" value="${esc(s.hoje)}" max="${esc(s.hoje)}"></label>
+        <div class="field"><span>Vendas em andamento</span>
+          <div class="enc-regra">
+            <label><input type="radio" name="encRegra" value="mantem" checked><span><b>Continuam gerando comissão (recomendado)</b><small>${esc(s.regras.mantem)}</small></span></label>
+            <label><input type="radio" name="encRegra" value="sem_comissao"><span><b>Sem comissão depois da saída</b><small>${esc(s.regras.sem_comissao)} Use só se o contrato prever.</small></span></label>
+          </div></div>
+        <label class="field"><span>Propostas (${s.propostas})</span><select id="encPara" ${s.propostas ? '' : 'disabled'}><option value="">Ficam paradas com ele</option>${s.outros.map(o => `<option value="${esc(o.id)}">Passar para ${esc(o.nome)}</option>`).join('')}</select></label>
+        <p class="hint">As vendas continuam com quem vendeu, para a comissão ficar correta.${s.rascunhos ? ` ${s.rascunhos} ${s.rascunhos === 1 ? 'rascunho de venda fica parado' : 'rascunhos de venda ficam parados'}.` : ''} O bônus do mês é apurado normalmente no fechamento.</p>
+      </div>
+      <div class="mt"><button class="btn btn--danger" id="encOk">Encerrar vendedor</button></div>
+    </div>`;
+    return;
+  }
+  const agenda = aPagarPorData(c);
+  $('#encDet').innerHTML = `<div class="card">
+    <div class="card__head"><div><h3>${esc(s.vendedor.nome)}: encerrado</h3><p class="muted">Saída em <b>${dBR(e.data)}</b>, registrada em ${fmtData(e.em)}. ${esc(s.regras[e.regra] || '')}${e.propostasPara ? ` ${e.propostasPara.quantidade} ${e.propostasPara.quantidade === 1 ? 'proposta passou' : 'propostas passaram'} para ${esc(e.propostasPara.nome)}.` : ''}</p></div><button class="icon-btn" data-enc-x title="Fechar">✕</button></div>
+    ${cards}
+    ${agenda.length ? `<p class="hint">Pagamentos a fazer: ${agenda.map(([d, v]) => `${dBR(d)} <b>${brl(v)}</b>`).join(' · ')}${t.debito ? `. Débitos são descontados nesses pagamentos.` : ''}</p>` : ''}
+    <div class="acts mt"><button class="btn btn--primary" id="encPdf">Extrato final (imprimir ou PDF)</button><button class="btn btn--ghost" id="encCsv">Baixar extrato CSV</button><button class="btn btn--danger-ghost" id="encDesfazer">Desfazer encerramento</button></div>
+    <p class="hint">Desfazer apaga a data de saída e a regra. O acesso continua cortado até você reativar o vendedor na lista acima.</p>
+  </div>`;
+}
+function extratoFinalHtml(s) {
+  const c = s.conta, t = c.totais, e = s.encerramento, agenda = aPagarPorData(c);
+  const html = x => esc(x);
+  return `<table><tbody>
+      <tr><td>Vendedor</td><td><b>${html(s.vendedor.nome)}</b>${s.vendedor.email ? ` · ${html(s.vendedor.email)}` : ''}</td></tr>
+      ${s.vendedor.criadoEm ? `<tr><td>Cadastro</td><td>${html(dBR(fmtDataISO(s.vendedor.criadoEm)))}</td></tr>` : ''}
+      <tr><td>Data de saída</td><td><b>${html(dBR(e.data))}</b></td></tr>
+      <tr><td>Vendas em andamento</td><td>${html(s.regras[e.regra] || '')}</td></tr>
+      ${e.propostasPara ? `<tr><td>Propostas</td><td>${e.propostasPara.quantidade} ${e.propostasPara.quantidade === 1 ? 'proposta transferida' : 'propostas transferidas'} para ${html(e.propostasPara.nome)}</td></tr>` : ''}
+    </tbody></table>
+    <h2>Resumo</h2>
+    <div class="cards">
+      <div><span>Já pago</span><b>${brl(t.paga)}</b></div>
+      <div><span>A pagar</span><b>${brl(t.liberada)}</b></div>
+      <div><span>Débito a acertar</span><b class="${t.debito ? 'neg' : ''}">${brl(t.debito)}</b></div>
+      <div><span>Saldo</span><b>${brl(t.liberada - t.debito)}</b></div>
+    </div>
+    ${agenda.length ? `<h2>Pagamentos a fazer</h2><table><thead><tr><th>Até</th><th class="num">Valor</th></tr></thead><tbody>${agenda.map(([d, v]) => `<tr><td>${html(dBR(d))}</td><td class="num">${brl(v)}</td></tr>`).join('')}</tbody></table>${t.debito ? '<p class="nota">O débito é descontado desses pagamentos. O que sobrar fica para acerto entre as partes.</p>' : ''}` : ''}
+    ${!agenda.length && t.debito ? '<p class="nota">O débito acima fica para acerto entre as partes.</p>' : ''}
+    ${s.vendasAndamento.length ? `<h2>Vendas em andamento</h2><p class="nota">${e.regra === 'mantem' ? 'A comissão destas vendas é paga no calendário normal quando cada venda for quitada. Se alguma for cancelada ou devolvida, não há comissão.' : 'Pela regra combinada, estas vendas não geram comissão.'}</p>
+      <table><thead><tr><th>Cliente</th><th>Situação</th><th class="num">Comissão prevista</th></tr></thead><tbody>${s.vendasAndamento.map(v => `<tr><td>${html(v.cliente)}</td><td>${html(VSTN[v.status] || v.status)}</td><td class="num">${e.regra === 'mantem' ? brl(v.comissao) : 'sem comissão'}</td></tr>`).join('')}</tbody></table>` : ''}
+    <h2>Extrato completo</h2>
+    ${extratoHtml(s.extrato, { previstas: false })}
+    <div class="ass"><div>CapsBR</div><div>${html(s.vendedor.nome)}</div></div>`;
+}
+$('#encDet').addEventListener('click', async ev => {
+  const s = enc.s; if (!s) return;
+  if (ev.target.closest('[data-enc-x]')) { $('#encDet').hidden = true; enc.s = null; return; }
+  const vid = s.vendedor.id;
+  if (ev.target.closest('#encOk')) {
+    const data = $('#encData').value, regra = (document.querySelector('input[name="encRegra"]:checked') || {}).value, para = $('#encPara').value;
+    if (!data) return toast('Informe a data de saída.', 'err');
+    const destino = s.outros.find(o => o.id === para);
+    const ok = await modal({
+      title: `Encerrar ${s.vendedor.nome}?`, danger: true, ok: 'Encerrar',
+      html: `<ul><li>O acesso é cortado agora, inclusive em sessões abertas.</li><li>Saída em <b>${esc(dBR(data))}</b>.</li><li>${esc(s.regras[regra])}</li>${destino ? `<li>${s.propostas} ${s.propostas === 1 ? 'proposta passa' : 'propostas passam'} para ${esc(destino.nome)}.</li>` : ''}</ul>`,
+    });
+    if (!ok) return;
+    const r = await api('/api/admin/comercial?r=encerrar', { method: 'POST', body: { vendedorId: vid, data, regra, transferirPara: para || null } });
+    if (!r.ok) return toast(r.data.error || 'Não foi possível encerrar.', 'err');
+    enc.s = r.data; renderEncerramento(); loadEquipe();
+    return toast('Vendedor encerrado. Gere o extrato final para assinatura.', 'ok');
+  }
+  if (ev.target.closest('#encPdf')) {
+    if (!imprimir({ titulo: 'Extrato final de comissões', subtitulo: `${s.vendedor.nome} · saída em ${dBR(s.encerramento.data)}`, html: extratoFinalHtml(s) })) toast('O navegador bloqueou a janela. Libere pop-ups para este site.', 'err');
+    return;
+  }
+  if (ev.target.closest('#encCsv')) return baixarCSV(`extrato-final-${hojeArquivo()}.csv`, extratoCSV(s.extrato));
+  if (ev.target.closest('#encDesfazer')) {
+    if (!(await modal({ title: 'Desfazer o encerramento?', html: '<p>A data de saída e a regra são apagadas. Propostas transferidas continuam com quem recebeu. O acesso só volta se você reativar o vendedor.</p>', ok: 'Desfazer' }))) return;
+    const r = await api(`/api/admin/comercial?r=encerrar&vendedor=${encodeURIComponent(vid)}`, { method: 'DELETE' });
+    if (!r.ok) return toast(r.data.error || 'Não foi possível desfazer.', 'err');
+    enc.s = r.data; renderEncerramento();
+    toast('Encerramento desfeito.');
+  }
 });

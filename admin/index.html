@@ -187,7 +187,7 @@
       <div class="card">
         <div class="card__head">
           <div><h3>Vendas</h3><p class="muted">Vendas registradas pelos vendedores. Só você marca sinal, produção, faturamento e pagamento. Ao marcar "Quitado", informe a data em que o pagamento do cliente compensou: ela define quando a comissão é paga e em que mês conta para o bônus.</p></div>
-          <button class="btn btn--ghost" id="vaReload">Atualizar</button>
+          <div class="acts"><button class="btn btn--ghost" id="vaCsv">Baixar CSV</button><button class="btn btn--ghost" id="vaReload">Atualizar</button></div>
         </div>
         <div class="toolbar">
           <div class="search"><input type="search" id="vaQ" placeholder="Buscar por cliente ou vendedor" aria-label="Buscar venda"></div>
@@ -279,6 +279,7 @@
         <div class="table-wrap"><table class="table"><thead><tr><th>Nome</th><th>E-mail</th><th>Status</th><th>Criado em</th><th class="c-act"></th></tr></thead><tbody id="eqBody"></tbody></table></div>
         <p class="empty" id="eqEmpty" hidden>Nenhum vendedor cadastrado ainda.</p>
       </div>
+      <div id="encDet" hidden></div>
     </section>
 
     <!-- AUDITORIA -->

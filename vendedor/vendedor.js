@@ -1,7 +1,9 @@
 /* CapsBR · área do vendedor
    Fase 1: entrar, sair, trocar senha.
    Fase 2A: fórmulas com comissão, novo pedido (calculado no servidor) e propostas.
-   Fase 2B.1: vendas (rascunho, envio, cancelamento) e conta de comissões. */
+   Fase 2B.1: vendas (rascunho, envio, cancelamento) e conta de comissões.
+   Fase 2B.2: extrato com saldo, CSV e impressão (PDF). */
+import { baixarCSV, imprimir, periodo, periodoTxt, extratoCSV, extratoHtml, hojeArquivo } from '/admin/relatorio.js';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -475,6 +477,7 @@ async function loadVendas() {
   if (!a.ok || !b.ok) { $('#vSum').innerHTML = `<p class="err">${esc(a.data.error || b.data.error || 'Erro ao carregar.')}</p>`; return; }
   vs.vendas = a.data.vendas || []; vs.conta = b.data;
   renderConta(); renderVendas(); renderDetalhe();
+  loadExtrato();
 }
 $('#vReload').addEventListener('click', loadVendas);
 $('#vNova').addEventListener('click', () => abrirVenda(null, null));
@@ -490,13 +493,6 @@ function renderConta() {
     ${t.debito > 0 ? `<div class="is-neg"><span>Débito</span><b>${brl(t.debito)}</b><small>Estornos ou ajustes negativos. Sai do próximo pagamento.</small></div>` : ''}
     <div><span>Vendas de ${esc(mesNome(m.mes))}</span><b>${brl(m.vendas)}</b><div class="vbar"><i style="width:${pctMeta.toFixed(1)}%"></i></div>
       <small>${m.bonusPrevisto > 0 ? `Meta batida! Bônus previsto: ${brl(m.bonusPrevisto)}.` : `Faltam ${brl(m.falta)} para o bônus de ${pct(m.pp)} sobre o mês (meta ${brl(m.meta)}).`} Conta o valor dos produtos das vendas quitadas no mês.</small></div>`;
-  $('#vLanc').innerHTML = c.lancamentos.length ? c.lancamentos.map(l => `<tr>
-    <td>${dBR(l.data) || '<span class="muted">em andamento</span>'}</td>
-    <td>${esc(rotuloLanc(l))}</td>
-    <td>${esc(SIT[l.situacao] || l.situacao || '')}</td>
-    <td class="num ${l.valor < 0 ? 'neg' : ''}">${brl(l.valor)}</td>
-    <td class="num">${l.pago ? brl(l.pago) : ''}</td>
-    <td>${l.situacao === 'paga' ? 'Pago' : l.dataPagamento ? 'Até ' + dBR(l.dataPagamento) : ''}</td></tr>`).join('') : '<tr><td colspan="6" class="muted">Nenhum lançamento ainda.</td></tr>';
 }
 function rotuloLanc(l) {
   if (l.tipo === 'comissao') return `Comissão · ${l.cliente || 'venda'}${l.situacao === 'anulada' ? ` (${STN[l.status] || l.status})` : ''}`;
@@ -597,6 +593,44 @@ $('#vDet').addEventListener('click', async e => {
     if (ped.vendaId === v.id) limparPedido();
     vs.aberta = null; toast('Rascunho apagado.'); loadVendas();
   }
+});
+
+/* ---------- extrato ---------- */
+const ex = { dados: null, seq: 0 };
+async function loadExtrato() {
+  const seq = ++ex.seq, de = $('#exDe').value, ate = $('#exAte').value;
+  const r = await api(`/api/vendedor/app?r=extrato&de=${encodeURIComponent(de)}&ate=${encodeURIComponent(ate)}`).catch(() => ({ ok: false, data: {} }));
+  if (seq !== ex.seq || sessaoExpirou(r)) return;
+  if (!r.ok) { $('#exBody').innerHTML = `<tr><td colspan="5" class="err">${esc(r.data.error || 'Erro ao carregar o extrato.')}</td></tr>`; return; }
+  ex.dados = r.data;
+  const e = r.data, t = e.totais, neg = n => (n < 0 ? 'neg' : '');
+  $('#exSum').innerHTML = `<span>${esc(periodoTxt(e))}</span><span>Saldo anterior <b>${brl(e.saldoInicial)}</b></span><span>Créditos <b>${brl(t.creditos)}</b></span><span>Débitos <b>${brl(t.debitos)}</b></span><span>Pagamentos <b>${brl(t.pagamentos)}</b></span><span>Saldo final <b class="${neg(e.saldoFinal)}">${brl(e.saldoFinal)}</b></span>`;
+  $('#exBody').innerHTML = (e.de ? `<tr><td>${dBR(e.de)}</td><td class="muted">Saldo anterior</td><td></td><td class="num ${neg(e.saldoInicial)}">${brl(e.saldoInicial)}</td><td></td></tr>` : '')
+    + (e.linhas.length ? e.linhas.map(l => `<tr><td>${dBR(l.data)}</td><td>${esc(l.descricao)}</td><td class="num ${neg(l.valor)}">${brl(l.valor)}</td><td class="num ${neg(l.saldo)}"><b>${brl(l.saldo)}</b></td>
+      <td>${l.tipo === 'pagamento' ? '<span class="muted">pago</span>' : l.situacao === 'paga' ? '<span class="muted">já pago</span>' : l.pagarAte ? dBR(l.pagarAte) : ''}</td></tr>`).join('') : '<tr><td colspan="5" class="muted">Nenhuma movimentação no período.</td></tr>');
+  $('#exPrev').innerHTML = e.previstas.length ? `<p class="hint">Comissões previstas, ainda fora do saldo (vendas em andamento): <b>${brl(t.previstas)}</b> em ${e.previstas.length} ${e.previstas.length === 1 ? 'venda' : 'vendas'}.</p>` : '';
+}
+$('#exAtalho').addEventListener('click', e => {
+  const b = e.target.closest('[data-p]'); if (!b) return;
+  $$('#exAtalho button').forEach(x => x.classList.toggle('is-active', x === b));
+  const p = periodo(b.dataset.p); $('#exDe').value = p.de; $('#exAte').value = p.ate;
+  loadExtrato();
+});
+['#exDe', '#exAte'].forEach(id => $(id).addEventListener('change', () => { $$('#exAtalho button').forEach(x => x.classList.remove('is-active')); loadExtrato(); }));
+$('#exCsv').addEventListener('click', () => { if (ex.dados) baixarCSV(`extrato-comissoes-${hojeArquivo()}.csv`, extratoCSV(ex.dados)); });
+$('#exPdf').addEventListener('click', () => {
+  if (!ex.dados) return;
+  if (!imprimir({ titulo: 'Extrato de comissões', subtitulo: `${$('#userName').textContent} · ${periodoTxt(ex.dados)}`, html: extratoHtml(ex.dados) })) toast('O navegador bloqueou a janela. Libere pop-ups para este site.', 'err');
+});
+$('#vCsv').addEventListener('click', () => {
+  if (!vs.vendas.length) return toast('Nenhuma venda para exportar.');
+  const rows = [['Criada em', 'Cliente', 'CPF/CNPJ', 'Situação', 'Fórmulas', 'Produtos', 'Rótulo, ANVISA e arte', 'Frete', 'Total', 'Comissão', 'Comissão: situação', 'Pagamento compensado em']];
+  for (const v of vs.vendas) {
+    const l = lancDaVenda(v.id), enc = ENCERRADA(v.status) && !(l && l.pago);
+    rows.push([dBR(new Date(v.datas.criadaEm).toLocaleDateString('en-CA')), v.cliente.nome, v.cliente.documento, STN[v.status], v.itens.length, v.totais.produtos, v.totais.repasses, v.totais.frete || 0, v.totais.total,
+      v.vendaInterna || enc ? 0 : v.totais.comissao, v.vendaInterna ? 'Venda interna' : enc ? 'Sem comissão' : v.status === 'rascunho' ? 'Rascunho' : l ? SIT[l.situacao] : '', dBR(v.datas.quitadoEm)]);
+  }
+  baixarCSV(`minhas-vendas-${hojeArquivo()}.csv`, rows);
 });
 
 boot();

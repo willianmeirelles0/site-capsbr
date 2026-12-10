@@ -132,14 +132,21 @@
       </div>
       <div class="card" id="vDet" hidden></div>
       <div class="card">
-        <div class="card__head"><div><h3>Minhas vendas</h3><p class="muted">Só você e a CapsBR veem esta lista. Quem marca sinal, produção, faturamento e pagamento é a CapsBR.</p></div><button class="btn btn--primary btn--sm" id="vNova">+ Nova venda</button></div>
+        <div class="card__head"><div><h3>Minhas vendas</h3><p class="muted">Só você e a CapsBR veem esta lista. Quem marca sinal, produção, faturamento e pagamento é a CapsBR.</p></div><div class="acts"><button class="btn btn--ghost btn--sm" id="vCsv">Baixar CSV</button><button class="btn btn--primary btn--sm" id="vNova">+ Nova venda</button></div></div>
         <div class="table-wrap"><table class="table"><thead><tr><th>Cliente</th><th>Situação</th><th class="num">Total</th><th class="num">Comissão</th><th>Atualizada</th><th class="c-act"></th></tr></thead><tbody id="vBody"></tbody></table></div>
         <p class="empty" id="vEmpty" hidden>Você ainda não registrou vendas. Monte um pedido e use "Registrar como venda", ou transforme uma proposta aprovada.</p>
       </div>
       <div class="card">
-        <h3>Lançamentos de comissão</h3>
-        <p class="muted">Comissões, estornos, bônus e ajustes. Débito é descontado automaticamente do próximo pagamento.</p>
-        <div class="table-wrap"><table class="table"><thead><tr><th>Data</th><th>Lançamento</th><th>Situação</th><th class="num">Valor</th><th class="num">Pago</th><th>Pagamento</th></tr></thead><tbody id="vLanc"></tbody></table></div>
+        <div class="card__head"><div><h3>Extrato de comissões</h3><p class="muted">Comissões, estornos, bônus, ajustes e pagamentos, com o saldo depois de cada linha. Saldo positivo é o que a CapsBR tem a te pagar; negativo é débito, descontado do próximo pagamento.</p></div>
+          <div class="acts"><button class="btn btn--ghost btn--sm" id="exCsv">Baixar CSV</button><button class="btn btn--ghost btn--sm" id="exPdf">Imprimir ou PDF</button></div></div>
+        <div class="ex-per">
+          <div class="seg" id="exAtalho"><button class="is-active" data-p="tudo">Tudo</button><button data-p="mes">Este mês</button><button data-p="ant">Mês passado</button><button data-p="ano">Este ano</button></div>
+          <label class="field"><span>De</span><input type="date" id="exDe"></label>
+          <label class="field"><span>Até</span><input type="date" id="exAte"></label>
+        </div>
+        <div class="cu-sum ex-sum" id="exSum"></div>
+        <div class="table-wrap"><table class="table"><thead><tr><th>Data</th><th>Descrição</th><th class="num">Valor</th><th class="num">Saldo</th><th>Pagamento até</th></tr></thead><tbody id="exBody"></tbody></table></div>
+        <div id="exPrev"></div>
       </div>
     </section>
 

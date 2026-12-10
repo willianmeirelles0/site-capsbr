@@ -91,3 +91,10 @@
   .vgrid--2,.vgrid--frete,.vdet__grid{grid-template-columns:1fr}
   .vsum{grid-template-columns:1fr 1fr}
 }
+
+/* ---------- fase 2B.2: extrato ---------- */
+.ex-per{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin:6px 0 12px}
+.ex-per .field{width:170px}
+.ex-sum{margin:6px 0 10px}
+.table td.pos{color:var(--green)}
+@media (max-width:720px){.ex-per .field{width:calc(50% - 6px)}}

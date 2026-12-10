@@ -12,6 +12,7 @@
    POST   ?r=vendas-status&id=.. { acao: 'enviar'|'cancelar', motivo }
    DELETE ?r=vendas&id=..              → apaga um rascunho
    GET    ?r=comissoes                 → conta-corrente de comissões dele
+   GET    ?r=extrato[&de=..&ate=..]    → extrato de comissões dele, com saldo
 
    Nenhuma resposta daqui traz custo, fornecedor ou margem: os dados passam
    por visaoVendedor / resumoPedidoVendedor / propostaParaVendedor, que só
@@ -25,7 +26,7 @@ import { custosDoSite } from '../_lib/preco.js';
 import { getCustos, getParams, analisarProduto, visaoVendedor, calcularPedido, resumoPedidoVendedor } from '../_lib/comercial.js';
 import { parseItensVendedor, montarPropostaVendedor, propostaParaVendedor, isDoVendedor, linkLiberado } from '../_lib/propvendedor.js';
 import { getVenda, saveVenda, deleteVenda, listVendas, montarVenda, mudarStatus, vendaParaVendedor } from '../_lib/vendas.js';
-import { montarConta, getDadosComissao, contaParaVendedor, comissaoDaVenda, valorPagoDe, hojeSP } from '../_lib/comissoes.js';
+import { montarConta, getDadosComissao, contaParaVendedor, comissaoDaVenda, valorPagoDe, hojeSP, montarExtrato } from '../_lib/comissoes.js';
 
 const rota = req => new URL(req.url).searchParams.get('r') || '';
 const idDe = req => new URL(req.url).searchParams.get('id') || '';
@@ -78,6 +79,11 @@ export const GET = vendedorOnly(async (req, { user }) => {
     return json({ vendas });
   }
   if (r === 'comissoes') return json(contaParaVendedor(await contaDo(user)));
+  if (r === 'extrato') {
+    const sp = new URL(req.url).searchParams;
+    const [conta, dados] = await Promise.all([contaDo(user), getDadosComissao(user.id)]);
+    return json(montarExtrato({ conta, dados, de: sp.get('de'), ate: sp.get('ate') }));
+  }
   return json({ error: 'Rota desconhecida.' }, 404);
 });
 

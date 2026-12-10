@@ -187,6 +187,23 @@ export function mudarStatus(doc, novo, { ator, data, motivo, comissaoPaga = 0, c
   return { doc: out };
 }
 
+/* ---------- LGPD ---------- */
+export const ANONIMO = 'Cliente anonimizado';
+export const documentoDigitos = s => digitos(s);
+/** vendas do mesmo titular: mesmo CPF/CNPJ; sem documento, só a própria venda */
+export function vendasDoTitular(venda, todas) {
+  const d = digitos(venda.cliente && venda.cliente.documento);
+  return d ? todas.filter(v => digitos(v.cliente && v.cliente.documento) === d) : [venda];
+}
+/** troca os dados pessoais do cliente; valores, datas e comissão continuam iguais */
+export function anonimizarVenda(doc, quando = new Date().toISOString()) {
+  const out = JSON.parse(JSON.stringify(doc));
+  out.cliente = { nome: ANONIMO, documento: '', contato: '', email: '' };
+  out.observacao = '';
+  out.anonimizadaEm = quando;
+  return out;
+}
+
 /* ---------- visões ---------- */
 const CAMPOS_LINHA = ['codigo', 'titulo', 'quantidade', 'rotulo', 'descontoPct', 'descontoAutoPct', 'precisaAprovacao', 'precoUnit', 'produtos', 'rotuloImpresso', 'anvisa', 'arte', 'total', 'comissaoPct', 'comissaoValor'];
 const so = (o, campos) => Object.fromEntries(campos.filter(k => o[k] !== undefined).map(k => [k, o[k]]));

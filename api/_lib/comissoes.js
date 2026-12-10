@@ -13,7 +13,12 @@
    Calendário (documento da área do vendedor):
      compensado de 1 a 10  → pago até o dia 15 do mesmo mês
      compensado de 11 a 31 → pago até o dia 10 do mês seguinte
-   A nota fiscal do MEI vai com 2 dias úteis de antecedência. */
+   A nota fiscal do MEI vai com 2 dias úteis de antecedência.
+
+   Encerramento do vendedor (guardado junto dos ajustes e pagamentos):
+     regra 'mantem'       vendas em andamento continuam gerando comissão
+     regra 'sem_comissao' só vale o que foi quitado até a data de saída
+   O bônus do mês segue a mesma regra; débito restante fica para acerto. */
 import crypto from 'node:crypto';
 import { kvGet, kvSet } from './store.js';
 import { round2 } from './comercial.js';
@@ -85,9 +90,17 @@ export function proximasDatas(hoje, quantas = 4) {
 /* ---------- dados manuais: ajustes e pagamentos ---------- */
 export async function getDadosComissao(vid) {
   const d = parseJSON(await kvGet(KEY(vid))) || {};
-  return { ajustes: Array.isArray(d.ajustes) ? d.ajustes : [], pagamentos: Array.isArray(d.pagamentos) ? d.pagamentos : [] };
+  return { ajustes: Array.isArray(d.ajustes) ? d.ajustes : [], pagamentos: Array.isArray(d.pagamentos) ? d.pagamentos : [], encerramento: d.encerramento && dataValida(d.encerramento.data) ? d.encerramento : null };
 }
-async function saveDados(vid, d) { await kvSet(KEY(vid), JSON.stringify({ ajustes: d.ajustes, pagamentos: d.pagamentos })); }
+async function saveDados(vid, d) { await kvSet(KEY(vid), JSON.stringify({ ajustes: d.ajustes, pagamentos: d.pagamentos, ...(d.encerramento ? { encerramento: d.encerramento } : {}) })); }
+export const REGRAS_SAIDA = { mantem: 'Vendas em andamento continuam gerando comissão, paga no calendário normal quando a venda for quitada.', sem_comissao: 'Só gera comissão o que foi quitado até a data de saída.' };
+/** grava (ou remove, com null) o encerramento do vendedor */
+export async function salvarEncerramento(vid, enc) {
+  const dados = await getDadosComissao(vid);
+  dados.encerramento = enc;
+  await saveDados(vid, dados);
+  return dados;
+}
 
 /* ---------- comissão de uma venda ---------- */
 export const ANDAMENTO = ['aguardando_sinal', 'sinal_pago', 'em_producao', 'faturado'];
@@ -104,6 +117,9 @@ const baseBonusDaVenda = v => (v.vendaInterna ? 0 : round2((v.resumo && v.resumo
  * vendas: vendas dele; dados: { ajustes, pagamentos }; params: parâmetros comerciais; hoje: AAAA-MM-DD
  */
 export function montarConta({ vendas, dados, params, hoje = hojeSP() }) {
+  const enc = dados.encerramento || null;
+  // com a regra 'sem_comissao', vale só o que foi quitado até a data de saída
+  const cortada = v => !!(enc && enc.regra === 'sem_comissao' && !(v.datas && v.datas.quitadoEm && v.datas.quitadoEm <= enc.data));
   const pago = new Map(), bonusPago = new Map();
   for (const pg of dados.pagamentos) for (const it of pg.itens || []) {
     pago.set(it.lancId, round2((pago.get(it.lancId) || 0) + it.valor));
@@ -115,7 +131,9 @@ export function montarConta({ vendas, dados, params, hoje = hojeSP() }) {
     if (v.status === 'rascunho') continue;
     const id = `v:${v.id}`, valor = comissaoDaVenda(v), pg = pago.get(id) || 0;
     const base = { vendaId: v.id, cliente: cliente(v), produtos: baseBonusDaVenda(v), vendaInterna: !!v.vendaInterna };
-    if (ANDAMENTO.includes(v.status)) {
+    if (!pg && valor > 0 && cortada(v) && (ANDAMENTO.includes(v.status) || v.status === 'quitado')) {
+      L.push({ id, tipo: 'comissao', situacao: 'anulada', valor: 0, valorOriginal: valor, data: (v.datas && v.datas.quitadoEm) || enc.data, status: v.status, motivo: 'Encerramento do vendedor', ...base });
+    } else if (ANDAMENTO.includes(v.status)) {
       if (valor > 0 || pg) L.push({ id, tipo: 'comissao', situacao: 'prevista', valor, status: v.status, ...base });
     } else if (v.status === 'quitado' && v.datas && v.datas.quitadoEm && (valor > 0 || pg)) {
       L.push({ id, tipo: 'comissao', valor, data: v.datas.quitadoEm, competencia: mesDe(v.datas.quitadoEm), dataPagamento: dataPagamento(v.datas.quitadoEm), status: v.status, ...base });
@@ -131,7 +149,7 @@ export function montarConta({ vendas, dados, params, hoje = hojeSP() }) {
   }
   // bônus: meses fechados, pela data de compensação
   const mesAtual = mesDe(hoje), bases = new Map();
-  for (const v of vendas) if (v.status === 'quitado' && v.datas && v.datas.quitadoEm && !v.vendaInterna) {
+  for (const v of vendas) if (v.status === 'quitado' && v.datas && v.datas.quitadoEm && !v.vendaInterna && !cortada(v)) {
     const m = mesDe(v.datas.quitadoEm); bases.set(m, round2((bases.get(m) || 0) + baseBonusDaVenda(v)));
   }
   for (const k of pago.keys()) if (k.startsWith('b:') && !bases.has(k.slice(2))) bases.set(k.slice(2), 0);
@@ -167,7 +185,7 @@ export function montarConta({ vendas, dados, params, hoje = hojeSP() }) {
     falta: round2(Math.max(0, params.bonusMetaMensal - baseMesAtual + 0.01)),
     bonusPrevisto: baseMesAtual > params.bonusMetaMensal ? round2(params.bonusPp / 100 * baseMesAtual) : 0,
   };
-  const conta = { lancamentos: L, totais, mes };
+  const conta = { lancamentos: L, totais, mes, encerramento: enc };
   conta.proximo = proximoPagamento(conta, hoje);
   return conta;
 }
@@ -237,6 +255,59 @@ export async function excluirAjuste(vid, id) {
   return { ok: true };
 }
 export const valorPagoDe = (dados, lancId) => round2(dados.pagamentos.reduce((s, p) => s + p.itens.filter(i => i.lancId === lancId).reduce((t, i) => t + i.valor, 0), 0));
+
+/* ---------- extrato ---------- */
+const NOME_MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+export const mesNome = m => `${NOME_MES[Number(m.slice(5, 7)) - 1]} de ${m.slice(0, 4)}`;
+export const brlTxt = n => 'R$ ' + round2(n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const pctTxt = n => String(n).replace('.', ',') + '%';
+function ultimoDiaDoMes(m) { const [y, mm] = partes(m + '-01'); return fmt(y, mm, new Date(Date.UTC(y, mm, 0)).getUTCDate()); }
+export function descricaoLanc(l) {
+  const cli = l.cliente || 'cliente';
+  if (l.tipo === 'comissao') return `Comissão da venda para ${cli}${l.vendaInterna ? ' (interna)' : ''}`;
+  if (l.tipo === 'estorno') return l.status ? `Estorno: venda para ${cli} ${l.status === 'devolvido' ? 'devolvida' : 'cancelada'}` : 'Estorno';
+  if (l.tipo === 'bonus') return `Bônus de ${mesNome(l.competencia)} (${pctTxt(l.pp)} sobre ${brlTxt(l.base)})`;
+  if (l.tipo === 'ajuste') return `Ajuste: ${l.motivo || ''}`;
+  return 'Lançamento';
+}
+/**
+ * Extrato do período: saldo inicial, lançamentos e pagamentos em ordem de data, saldo linha a linha e saldo final.
+ * Saldo positivo: a CapsBR deve ao vendedor. Negativo: débito do vendedor.
+ * de/ate opcionais (AAAA-MM-DD). interno: inclui observação e id dos pagamentos (só Admin).
+ */
+export function montarExtrato({ conta, dados, de = '', ate = '', interno = false }) {
+  de = dataValida(de) ? de : ''; ate = dataValida(ate) ? ate : '';
+  const ev = [];
+  for (const l of conta.lancamentos) {
+    if (l.situacao === 'prevista' || l.situacao === 'anulada' || !l.valor) continue;
+    ev.push({
+      data: l.tipo === 'bonus' ? ultimoDiaDoMes(l.competencia) : l.data, ordem: 0, tipo: l.tipo, descricao: descricaoLanc(l), valor: round2(l.valor),
+      vendaId: l.vendaId || null, situacao: l.situacao, pagarAte: l.situacao === 'paga' ? null : l.dataPagamento || null,
+    });
+  }
+  for (const pg of dados.pagamentos) {
+    ev.push({
+      data: pg.data, ordem: 1, tipo: 'pagamento', valor: round2(-pg.total), nf: pg.nf || '',
+      descricao: `Pagamento${pg.nf ? ` (NF ${pg.nf})` : ''}${pg.compensado ? `, com ${brlTxt(pg.compensado)} de débito descontado` : ''}`,
+      ...(interno ? { obs: pg.obs || '', pagamentoId: pg.id } : {}),
+    });
+  }
+  ev.sort((a, b) => a.data.localeCompare(b.data) || a.ordem - b.ordem);
+  let saldo = 0, saldoInicial = 0;
+  const linhas = [], tot = { creditos: 0, debitos: 0, pagamentos: 0 };
+  for (const { ordem, ...e } of ev) {
+    if (ate && e.data > ate) continue;
+    saldo = round2(saldo + e.valor);
+    if (de && e.data < de) { saldoInicial = saldo; continue; }
+    linhas.push({ ...e, saldo });
+    if (e.tipo === 'pagamento') tot.pagamentos -= e.valor; else if (e.valor > 0) tot.creditos += e.valor; else tot.debitos -= e.valor;
+  }
+  const previstas = conta.lancamentos.filter(l => l.situacao === 'prevista').map(l => ({ vendaId: l.vendaId, cliente: l.cliente, status: l.status, valor: l.valor }));
+  return {
+    de, ate, saldoInicial, saldoFinal: saldo, linhas, previstas,
+    totais: { creditos: round2(tot.creditos), debitos: round2(tot.debitos), pagamentos: round2(tot.pagamentos), previstas: round2(previstas.reduce((s, p) => s + p.valor, 0)) },
+  };
+}
 
 /** visão do vendedor da própria conta: sem nomes de quem lançou */
 export function contaParaVendedor(conta) {

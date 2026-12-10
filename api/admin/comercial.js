@@ -15,22 +15,29 @@
    POST ?r=vendas-status&id=.. { status, data, motivo } → muda o status
    GET  ?r=comissoes[&vendedor=..&data=..] → resumo por vendedor, ou a conta de um vendedor com a proposta de pagamento
    POST ?r=pagamentos { vendedorId, data, nf, obs } / DELETE ?r=pagamentos&vendedor=..&id=..
-   POST ?r=ajustes    { vendedorId, valor, motivo } / DELETE ?r=ajustes&vendedor=..&id=.. */
+   POST ?r=ajustes    { vendedorId, valor, motivo } / DELETE ?r=ajustes&vendedor=..&id=..
+   GET  ?r=extrato&vendedor=..[&de=..&ate=..] → extrato do vendedor com saldo
+   DELETE ?r=vendas&id=..             → exclui rascunho ou venda cancelada sem comissão paga (venda de teste)
+   GET  ?r=lgpd&venda=..              → exporta os dados do cliente (todas as vendas do mesmo CPF/CNPJ)
+   POST ?r=lgpd-anonimizar { vendaId } → anonimiza o cliente (só com todas as vendas dele encerradas)
+   GET  ?r=encerramento&vendedor=..   → situação para o encerramento e o extrato final
+   POST ?r=encerrar { vendedorId, data, regra, transferirPara } / DELETE ?r=encerrar&vendedor=.. */
 import crypto from 'node:crypto';
 import { guarded, json } from '../_lib/auth.js';
 import { getCatalog } from '../_lib/catalog.js';
 import { getProposta, saveProposta, listPropostas } from '../_lib/store.js';
+import { revokeAll } from '../_lib/vsession.js';
 import { audit, ADMIN } from '../_lib/audit.js';
 import {
   FORNECEDORES, getParams, saveParams, getCustos, saveCustos, normalizarItemCusto,
   analisarProduto, fornecedorPadrao, calcularPedido, round2,
 } from '../_lib/comercial.js';
 import { isDoVendedor, decidirAprovacao, statusProposta } from '../_lib/propvendedor.js';
-import { listUsers, getUser } from '../_lib/users.js';
-import { getVenda, saveVenda, listVendas, montarVenda, mudarStatus, STATUS } from '../_lib/vendas.js';
+import { listUsers, getUser, updateUser } from '../_lib/users.js';
+import { getVenda, saveVenda, deleteVenda, listVendas, montarVenda, mudarStatus, STATUS, vendasDoTitular, anonimizarVenda, ANONIMO } from '../_lib/vendas.js';
 import {
   montarConta, propostaPagamento, getDadosComissao, registrarPagamento, excluirPagamento, lancarAjuste, excluirAjuste,
-  comissaoDaVenda, valorPagoDe, hojeSP, dataValida,
+  comissaoDaVenda, valorPagoDe, hojeSP, dataValida, montarExtrato, salvarEncerramento, REGRAS_SAIDA, ENCERRADA,
 } from '../_lib/comissoes.js';
 import {
   parseCsv, getPlanilhaCfg, configurarPlanilha, planilhaLigada, googleConfigurado, emailContaServico,
@@ -144,6 +151,41 @@ async function painelComissoes() {
   return { vendedores: out.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')), hoje: hojeSP() };
 }
 
+/* ---------- LGPD ---------- */
+const FINAIS = ['quitado', ...ENCERRADA];
+function exportarTitular(venda, todas, propostas) {
+  const doVenda = vendasDoTitular(venda, todas);
+  const ids = new Set(doVenda.map(v => v.propostaId).filter(Boolean));
+  return {
+    geradoEm: new Date().toISOString(),
+    aviso: 'Dados pessoais do cliente guardados pela CapsBR na área comercial.',
+    titular: venda.cliente,
+    vendas: doVenda.map(v => ({
+      id: v.id, status: v.status, vendedor: v.vendedorNome, cliente: v.cliente, origemLead: v.origemLead, formaPagamento: v.formaPagamento,
+      frete: v.frete, observacao: v.observacao || '', datas: v.datas, totais: { produtos: v.totais.produtos, repasses: v.totais.repasses, frete: v.totais.frete, total: v.totais.total },
+      itens: ((v.resumo && v.resumo.linhas) || []).map(l => ({ codigo: l.codigo, titulo: l.titulo, quantidade: l.quantidade, precoUnit: l.precoUnit, descontoPct: l.descontoPct, total: l.total })),
+    })),
+    propostas: propostas.filter(p => ids.has(p.id)).map(p => ({ id: p.id, cliente: p.cliente, criadaEm: p.criadoEm || null, atualizadaEm: p.atualizadoEm || null })),
+  };
+}
+
+/* ---------- encerramento do vendedor ---------- */
+async function situacaoEncerramento(vid) {
+  const [u, vendas, dados, params, propostas, usuarios] = await Promise.all([getUser(vid), listVendas(), getDadosComissao(vid), getParams(), listPropostas(), listUsers()]);
+  const minhas = vendas.filter(v => v.vendedorId === vid);
+  if (!u && !minhas.length) return null;
+  const conta = montarConta({ vendas: minhas, dados, params, hoje: hojeSP() });
+  return {
+    vendedor: { id: vid, nome: u ? u.nome : (minhas[0] && minhas[0].vendedorNome) || vid, email: u ? u.email : '', ativo: u ? u.ativo : false, criadoEm: u ? u.criadoEm : null },
+    encerramento: dados.encerramento, regras: REGRAS_SAIDA, conta, extrato: montarExtrato({ conta, dados }),
+    vendasAndamento: minhas.filter(v => !['rascunho', ...FINAIS].includes(v.status)).map(v => ({ id: v.id, cliente: v.cliente.nome, status: v.status, comissao: comissaoDaVenda(v) })),
+    rascunhos: minhas.filter(v => v.status === 'rascunho').length,
+    propostas: propostas.filter(p => isDoVendedor(p) && p.vendedorId === vid).length,
+    outros: usuarios.filter(x => x.id !== vid && x.ativo).map(x => ({ id: x.id, nome: x.nome })),
+    hoje: hojeSP(),
+  };
+}
+
 const getAdmin = guarded(async req => {
   const r = rota(req);
   if (r === 'custos') return json(await painelCustos());
@@ -169,6 +211,25 @@ const getAdmin = guarded(async req => {
     const data = dataValida(sp.get('data')) ? sp.get('data') : (conta.proximo ? conta.proximo.data : hojeSP());
     const u = await getUser(vid);
     return json({ vendedor: { id: vid, nome: u ? u.nome : vid, ativo: u ? u.ativo : false }, conta, proposta: propostaPagamento(conta, data), pagamentos: dados.pagamentos.slice().reverse(), ajustes: dados.ajustes.slice().reverse(), hoje: hojeSP() });
+  }
+  if (r === 'extrato') {
+    const sp = new URL(req.url).searchParams, vid = sp.get('vendedor') || '';
+    if (!vid) return json({ error: 'Informe o vendedor.' }, 422);
+    const { conta, dados } = await contaDe(vid);
+    const u = await getUser(vid);
+    return json({ vendedor: { id: vid, nome: u ? u.nome : vid }, ...montarExtrato({ conta, dados, de: sp.get('de'), ate: sp.get('ate'), interno: true }) });
+  }
+  if (r === 'lgpd') {
+    const v = await getVenda(new URL(req.url).searchParams.get('venda'));
+    if (!v) return json({ error: 'Venda não encontrada.' }, 404);
+    const [todas, propostas] = await Promise.all([listVendas(), listPropostas()]);
+    const out = exportarTitular(v, todas, propostas);
+    await audit({ ator: ADMIN, acao: 'lgpd.exportar', alvo: `venda ${v.id}`, detalhe: `${out.vendas.length} vendas` });
+    return json(out);
+  }
+  if (r === 'encerramento') {
+    const s = await situacaoEncerramento(new URL(req.url).searchParams.get('vendedor') || '');
+    return s ? json(s) : json({ error: 'Vendedor não encontrado.' }, 404);
   }
   return json({ error: 'Rota desconhecida.' }, 404);
 });
@@ -203,6 +264,7 @@ export const PUT = guarded(async req => {
     const v = await getVenda(new URL(req.url).searchParams.get('id'));
     if (!v) return json({ error: 'Venda não encontrada.' }, 404);
     const { catalog, custos, params } = await baseComercial();
+    if (v.anonimizadaEm) { delete body.cliente; delete body.observacao; }
     const res = montarVenda({ existing: v, body, ator: ATOR_ADMIN, catalog, custos, params });
     if (res.error) return json({ error: res.error }, res.status || 422);
     const doc = res.doc;
@@ -281,6 +343,50 @@ export const POST = guarded(async req => {
     await audit({ ator: ADMIN, acao: 'comissao.pagamento', alvo: vid, detalhe: `pagamento ${res.pagamento.id} de ${res.pagamento.data}${res.pagamento.nf ? `, NF ${res.pagamento.nf}` : ''}` });
     return json({ pagamento: res.pagamento }, 201);
   }
+  if (r === 'lgpd-anonimizar') {
+    const v = await getVenda(String(body.vendaId || ''));
+    if (!v) return json({ error: 'Venda não encontrada.' }, 404);
+    const todas = await listVendas();
+    const alvo = vendasDoTitular(v, todas);
+    const abertas = alvo.filter(x => !FINAIS.includes(x.status));
+    if (abertas.length) return json({ error: abertas.length === 1 ? 'Uma venda deste cliente ainda não foi encerrada. Anonimize depois que ela for quitada, cancelada ou devolvida.' : `${abertas.length} vendas deste cliente ainda não foram encerradas. Anonimize depois que forem quitadas, canceladas ou devolvidas.` }, 409);
+    const quando = new Date().toISOString();
+    for (const x of alvo) await saveVenda(anonimizarVenda(x, quando));
+    let nProp = 0;
+    for (const pid of new Set(alvo.map(x => x.propostaId).filter(Boolean))) {
+      const p = await getProposta(pid);
+      if (p && p.cliente !== ANONIMO) { p.cliente = ANONIMO; await saveProposta(p); nProp++; }
+    }
+    await audit({ ator: ADMIN, acao: 'lgpd.anonimizar', alvo: `venda ${v.id}`, detalhe: `${alvo.length} vendas, ${nProp} propostas` });
+    return json({ vendas: alvo.length, propostas: nProp, venda: vendaAdmin(await getVenda(v.id), await getDadosComissao(v.vendedorId)) });
+  }
+  if (r === 'encerrar') {
+    const vid = String(body.vendedorId || '');
+    const u = await getUser(vid);
+    if (!u) return json({ error: 'Vendedor não encontrado.' }, 404);
+    const hoje = hojeSP();
+    if (!dataValida(body.data) || body.data > hoje) return json({ error: 'Informe a data de saída (hoje ou antes).' }, 422);
+    if (!REGRAS_SAIDA[body.regra]) return json({ error: 'Escolha a regra das vendas em andamento.' }, 422);
+    let destino = null;
+    if (body.transferirPara) {
+      destino = await getUser(String(body.transferirPara));
+      if (!destino || !destino.ativo || destino.id === vid) return json({ error: 'Escolha um vendedor ativo para receber as propostas.' }, 422);
+    }
+    const dados = await getDadosComissao(vid);
+    if (dados.encerramento) return json({ error: 'Este vendedor já foi encerrado. Desfaça o encerramento para mudar.' }, 409);
+    await updateUser(vid, { ativo: false });
+    await revokeAll(vid);
+    let nProp = 0;
+    if (destino) {
+      for (const p of await listPropostas()) if (isDoVendedor(p) && p.vendedorId === vid) {
+        p.vendedorId = destino.id; p.vendedorNome = destino.nome; p.transferidaDe = { id: vid, nome: u.nome, em: new Date().toISOString() };
+        await saveProposta(p); nProp++;
+      }
+    }
+    await salvarEncerramento(vid, { data: body.data, regra: body.regra, em: new Date().toISOString(), ...(destino ? { propostasPara: { id: destino.id, nome: destino.nome, quantidade: nProp } } : {}) });
+    await audit({ ator: ADMIN, acao: 'usuario.encerrar', alvo: vid, detalhe: `saída ${body.data}, regra ${body.regra}${destino ? `, ${nProp} propostas para ${destino.id}` : ''}` });
+    return json(await situacaoEncerramento(vid));
+  }
   if (r === 'sincronizar') {
     let res;
     try { res = await sincronizar({ aplicar: body.aplicar === true, origem: 'manual' }); } catch (err) {
@@ -314,6 +420,22 @@ export const POST = guarded(async req => {
 
 export const DELETE = guarded(async req => {
   const sp = new URL(req.url).searchParams, r = rota(req), vid = sp.get('vendedor') || '', id = sp.get('id') || '';
+  if (r === 'vendas') {
+    const v = await getVenda(id);
+    if (!v) return json({ error: 'Venda não encontrada.' }, 404);
+    const pago = valorPagoDe(await getDadosComissao(v.vendedorId), `v:${v.id}`);
+    if (!(v.status === 'rascunho' || (v.status === 'cancelado' && !pago))) return json({ error: 'Só dá para excluir rascunhos e vendas canceladas sem comissão paga. Cancele a venda antes.' }, 409);
+    await deleteVenda(v.id);
+    await audit({ ator: ADMIN, acao: 'venda.excluir', alvo: v.id, detalhe: v.status });
+    return json({ ok: true });
+  }
+  if (r === 'encerrar') {
+    const dados = await getDadosComissao(vid);
+    if (!dados.encerramento) return json({ error: 'Este vendedor não está encerrado.' }, 409);
+    await salvarEncerramento(vid, null);
+    await audit({ ator: ADMIN, acao: 'usuario.encerrar.desfazer', alvo: vid });
+    return json(await situacaoEncerramento(vid));
+  }
   if (r === 'pagamentos') {
     const res = await excluirPagamento(vid, id);
     if (res.error) return json({ error: res.error }, 409);
