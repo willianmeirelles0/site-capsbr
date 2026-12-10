@@ -97,6 +97,14 @@ async function render() {
     card.innerHTML = `${cabecalho(d)}<div class="estado estado--off"><span><b>Cobrança cancelada</b>Este pagamento não vale mais. Fale com quem te atendeu para receber o link certo.</span></div>`;
     return;
   }
+  if (d.status === 'estornada') {
+    card.innerHTML = `${cabecalho(d)}<div class="estado estado--off"><span><b>Pagamento estornado</b>O valor deste pagamento foi devolvido. Em caso de dúvida, fale com quem te atendeu.</span></div>`;
+    return;
+  }
+  if (d.status === 'expirada') {
+    card.innerHTML = `${cabecalho(d)}<div class="estado estado--off"><span><b>Link vencido</b>Este link de pagamento venceu. Se você já pagou, envie o comprovante para quem te atendeu. Se ainda vai pagar, peça um link novo.</span></div>`;
+    return;
+  }
   if (d.metodo === 'pix' && d.pix) {
     card.innerHTML = `${cabecalho(d)}
       <div class="qr" id="qr" aria-label="QR Code do Pix"></div>

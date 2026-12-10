@@ -183,7 +183,11 @@ test('link InfinitePay: valor em centavos, taxas sempre com o cliente, order_nsu
   const enviado = ip.links.at(-1).body;
   assert.equal(enviado.handle, 'capsbr-nutraceuticos');
   assert.equal(enviado.order_nsu, sinal.id);
-  assert.deepEqual(enviado.options, { assured_installments: 0, single_payment: true }, 'taxas repassadas em todas as parcelas, um pagamento por link');
+  const { valid_until: validade, ...opcoes } = enviado.options;
+  assert.deepEqual(opcoes, { assured_installments: 0, single_payment: true }, 'taxas repassadas em todas as parcelas, um pagamento por link');
+  const dias = (Date.parse(validade) - Date.now()) / 864e5;
+  assert.ok(dias > 29.9 && dias <= 30, 'link vence em 30 dias');
+  assert.equal(sinal.expiraEm, validade);
   assert.equal(enviado.assured_installments, undefined, 'a opção vai dentro de options');
   assert.equal(enviado.items[0].price, Math.round(sinal.valor * 100));
   assert.equal(enviado.items[0].quantity, 1);
@@ -309,4 +313,108 @@ test('desfazer recebimento, falha ao criar link e exclusão de venda com pagamen
   assert.equal(d.status, 409);
   assert.match((await d.json()).error, /pagamento do cliente/);
   assert.equal((await vsend(venA, 'POST', '/api/vendedor/app?r=cobrancas', { vendaId: idB, tipo: 'saldo', metodo: 'pix' })).status, 409, 'venda cancelada não recebe cobrança');
+});
+
+/* ---------- 4. cancelamento, estorno e vencimento ---------- */
+async function novaVenda(nome) {
+  const v = await (await vsend(venA, 'POST', '/api/vendedor/app?r=vendas', { cliente: { nome, documento: CPF, contato: '(54) 99999-0000' }, itens: [{ codigo: 'C-002', quantidade: 500 }] })).json();
+  assert.equal((await vsend(venA, 'POST', `/api/vendedor/app?r=vendas-status&id=${v.id}`, { acao: 'enviar' })).status, 200);
+  return v.id;
+}
+const painelAdm = async id => (await aget(`/api/admin/comercial?r=cobrancas&venda=${id}`)).json();
+const pub = async c => (await pag.GET(req('GET', `/api/pagamento?r=status&c=${c}&t=${cb.tokenCobranca(c)}`))).json();
+
+test('cancelar a venda cancela as cobranças em aberto; pagamento que chega depois fica "a estornar"', async () => {
+  const id = await novaVenda('Cliente Cancela');
+  const link = (await (await vsend(venA, 'POST', '/api/vendedor/app?r=cobrancas', { vendaId: id, tipo: 'sinal', metodo: 'infinitepay' })).json()).cobranca;
+  const pix = (await (await vsend(venA, 'POST', '/api/vendedor/app?r=cobrancas', { vendaId: id, tipo: 'livre', metodo: 'pix', valor: '80', descricao: 'Frete' })).json()).cobranca;
+  const can = await (await status(id, 'cancelado', { motivo: 'Cliente desistiu' })).json();
+  assert.equal(can.status, 'cancelado');
+  assert.equal(can.pagamento.pendentes, 0);
+  let p = await painelAdm(id);
+  for (const c of p.cobrancas) { assert.equal(c.status, 'cancelada'); assert.equal(c.motivoCancelamento, 'Venda cancelada'); }
+  assert.equal((await pub(link.id)).status, 'cancelada');
+  assert.equal((await pub(pix.id)).pix, undefined, 'Pix cancelado não mostra o código');
+  assert.match((await audit.listAudit({ q: 'cobranca.cancelar' })).itens.map(e => e.detalhe).join(' '), /2 em aberto, junto com a venda/);
+
+  // o cliente paga o link mesmo assim
+  ip.resposta = { success: true, paid: true, amount: Math.round(link.valor * 100), paid_amount: Math.round(link.valor * 100) };
+  const w = await webhook(link.id, cb.tokenCobranca(link.id), { order_nsu: link.id, transaction_nsu: 'tx-c1', invoice_slug: 'sc1' });
+  assert.equal((await w.json()).estado, 'pago');
+  const v = await (await aget(`/api/admin/comercial?r=vendas&id=${id}`)).json();
+  assert.equal(v.status, 'cancelado', 'o status da venda não muda');
+  assert.equal(v.pagamento.aEstornar, link.valor);
+  p = await painelAdm(id);
+  const pago = p.cobrancas.find(c => c.id === link.id);
+  assert.equal(pago.status, 'pago');
+  assert.equal(pago.pagaComVendaEncerrada, true);
+  assert.match((await audit.listAudit({ q: 'cobranca.paga' })).itens[0].detalhe, /venda cancelada: estornar/);
+
+  // vendedor não registra estorno; venda não sai antes do estorno
+  assert.equal((await vsend(venA, 'POST', '/api/vendedor/app?r=cobranca-estorno', { id: link.id, data: cm.hojeSP() })).status, 404);
+  const del = await asend('DELETE', `/api/admin/comercial?r=vendas&id=${id}`);
+  assert.equal(del.status, 409);
+  assert.match((await del.json()).error, /Registrar estorno/);
+
+  // Admin registra o estorno
+  assert.equal((await asend('POST', '/api/admin/comercial?r=cobranca-estorno', { id: link.id, data: '2099-01-01' })).status, 422);
+  assert.equal((await asend('POST', '/api/admin/comercial?r=cobranca-estorno', { id: pix.id, data: cm.hojeSP() })).status, 409, 'só cobrança paga');
+  let e = await (await asend('POST', '/api/admin/comercial?r=cobranca-estorno', { id: link.id, data: cm.hojeSP(), obs: 'estornado no app' })).json();
+  assert.equal(e.resumo.recebido, 0);
+  assert.equal(e.resumo.estornado, link.valor);
+  assert.equal(e.resumo.aEstornar, 0);
+  const est = e.cobrancas.find(c => c.id === link.id);
+  assert.equal(est.status, 'estornada');
+  assert.equal(est.estornoData, cm.hojeSP());
+  assert.equal(est.estornadoPor, 'Admin');
+  const vv = (await (await vget(venA, `/api/vendedor/app?r=cobrancas&venda=${id}`)).json()).cobrancas.find(c => c.id === link.id);
+  assert.equal(vv.status, 'estornada');
+  assert.equal(vv.estornadoPor, undefined, 'vendedor não vê quem registrou');
+
+  // aviso repetido depois do estorno não volta a marcar como pago
+  const n = ip.checks.length;
+  assert.equal((await (await webhook(link.id, cb.tokenCobranca(link.id), { order_nsu: link.id, transaction_nsu: 'tx-c1', invoice_slug: 'sc1' })).json()).estado, 'ja_pago');
+  assert.equal(ip.checks.length, n);
+  assert.equal((await pub(link.id)).status, 'estornada');
+  assert.equal((await asend('POST', '/api/admin/comercial?r=cobranca-recebida', { id: link.id, data: cm.hojeSP() })).status, 409);
+
+  // desfazer o estorno (engano) e registrar de novo
+  e = await (await asend('POST', '/api/admin/comercial?r=cobranca-estorno-desfazer', { id: link.id })).json();
+  assert.equal(e.resumo.aEstornar, link.valor);
+  assert.equal(e.venda.status, 'cancelado');
+  await asend('POST', '/api/admin/comercial?r=cobranca-estorno', { id: link.id, data: cm.hojeSP() });
+  const log = (await audit.listAudit({ q: 'cobranca.estorno' })).itens;
+  assert.equal(log.length, 3);
+  assert.equal(log.map(x => `${x.alvo} ${x.detalhe}`).join(' ').includes(link.valor.toFixed(2)), false, 'sem valores no log');
+
+  assert.equal((await asend('DELETE', `/api/admin/comercial?r=vendas&id=${id}`)).status, 200, 'tudo estornado: a venda de teste pode sair');
+});
+
+test('vencimento: link vencido sai do "em aberto", libera o saldo e ainda confirma pagamento feito antes', async () => {
+  const id = await novaVenda('Cliente Vence');
+  const link = (await (await vsend(venA, 'POST', '/api/vendedor/app?r=cobrancas', { vendaId: id, tipo: 'saldo', metodo: 'infinitepay' })).json()).cobranca;
+  let p = await painelAdm(id);
+  assert.equal(p.sugestoes.saldo, 0);
+  const doc = await cb.getCobranca(link.id);
+  await cb.saveCobranca({ ...doc, expiraEm: new Date(Date.now() - 1000).toISOString() });
+  p = await painelAdm(id);
+  assert.equal(p.cobrancas[0].status, 'expirada');
+  assert.equal(p.resumo.emAberto, 0);
+  assert.equal(p.resumo.expiradas, 1);
+  assert.equal(p.sugestoes.saldo, p.resumo.total, 'dá para cobrar o saldo de novo');
+  const pg = await pub(link.id);
+  assert.equal(pg.status, 'expirada');
+  assert.equal(pg.checkout, undefined);
+  ip.resposta = { success: true, paid: true, amount: Math.round(link.valor * 100), paid_amount: Math.round(link.valor * 100) };
+  assert.equal((await (await webhook(link.id, cb.tokenCobranca(link.id), { order_nsu: link.id, transaction_nsu: 'tx-v1', invoice_slug: 'sv1' })).json()).estado, 'pago');
+  const v = await (await aget(`/api/admin/comercial?r=vendas&id=${id}`)).json();
+  assert.equal(v.status, 'sinal_pago');
+  assert.equal(v.pagamento.pagoIntegral, true);
+
+  // vendedor cancela uma venda aguardando sinal: as cobranças em aberto caem junto
+  const id2 = await novaVenda('Cliente Desiste');
+  const c2 = (await (await vsend(venA, 'POST', '/api/vendedor/app?r=cobrancas', { vendaId: id2, tipo: 'sinal', metodo: 'infinitepay' })).json()).cobranca;
+  assert.equal((await vsend(venA, 'POST', `/api/vendedor/app?r=vendas-status&id=${id2}`, { acao: 'cancelar', motivo: 'Desistiu' })).status, 200);
+  assert.equal((await cb.getCobranca(c2.id)).status, 'cancelada');
+  assert.equal((await cb.getCobranca(c2.id)).canceladaPor.tipo, 'vendedor');
 });

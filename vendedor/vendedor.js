@@ -594,7 +594,7 @@ $('#vDet').addEventListener('click', async e => {
     if (!confirm('Enviar a venda para a CapsBR? Depois do envio, fórmulas, quantidades e descontos não mudam mais.')) return;
     if (await acaoVenda(v.id, 'enviar')) { toast('Venda enviada para a CapsBR.', 'ok'); loadVendas(); }
   } else if (acao === 'cancelar') {
-    const motivo = prompt('Por que a venda foi cancelada?');
+    const motivo = prompt(v.pagamento && v.pagamento.pendentes ? 'Por que a venda foi cancelada? As cobranças em aberto desta venda também serão canceladas.' : 'Por que a venda foi cancelada?');
     if (motivo === null) return;
     if (motivo.trim().length < 3) return toast('Informe o motivo do cancelamento.', 'err');
     if (await acaoVenda(v.id, 'cancelar', motivo.trim())) { toast('Venda cancelada.'); loadVendas(); }

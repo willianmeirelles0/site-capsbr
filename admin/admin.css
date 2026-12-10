@@ -375,6 +375,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--teal);box-shadow:0 0 
 .cob__val{font-size:16px;white-space:nowrap}
 .cob__acts{justify-content:flex-start;flex-wrap:wrap;gap:6px;margin-top:10px}
 .cob__receber{display:grid;grid-template-columns:160px 1fr auto auto;gap:10px;margin-top:12px;align-items:end}
+.cob__full{grid-column:1/-1;margin:0}
 .cob__qr{display:grid;grid-template-columns:180px 1fr;gap:14px;margin-top:12px;align-items:start}
 .cob__qrimg{background:#fff;border:1px solid var(--line);border-radius:10px;padding:6px}
 .cob__qrimg svg{display:block;width:100%;height:auto}

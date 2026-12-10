@@ -1364,7 +1364,7 @@ function renderVendasAdm() {
   const list = vendasFiltradas();
   const soma = f => list.reduce((s, v) => s + (f(v) || 0), 0);
   $('#vaEmpty').hidden = list.length > 0;
-  $('#vaSum').innerHTML = list.length ? `<span><b>${list.length}</b> ${list.length === 1 ? 'venda' : 'vendas'}</span><span>Produtos <b>${brl(soma(v => v.totais.produtos))}</b></span><span>Total aos clientes <b>${brl(soma(v => v.totais.total))}</b></span><span>Recebido dos clientes <b>${brl(soma(v => v.pagamento && v.pagamento.recebido))}</b></span><span>Comissões <b>${brl(soma(v => (['cancelado', 'devolvido'].includes(v.status) ? 0 : v.comissao.valor)))}</b></span>` : '';
+  $('#vaSum').innerHTML = list.length ? `<span><b>${list.length}</b> ${list.length === 1 ? 'venda' : 'vendas'}</span><span>Produtos <b>${brl(soma(v => v.totais.produtos))}</b></span><span>Total aos clientes <b>${brl(soma(v => v.totais.total))}</b></span><span>Recebido dos clientes <b>${brl(soma(v => v.pagamento && v.pagamento.recebido))}</b></span><span>Comissões <b>${brl(soma(v => (['cancelado', 'devolvido'].includes(v.status) ? 0 : v.comissao.valor)))}</b></span>${list.some(v => v.pagamento && v.pagamento.aEstornar > 0) ? `<span class="err">A estornar aos clientes <b>${brl(soma(v => v.pagamento && v.pagamento.aEstornar))}</b></span>` : ''}` : '';
   $('#vaBody').innerHTML = list.map(v => `<tr data-id="${esc(v.id)}">
     <td><b>${esc((v.cliente && v.cliente.nome) || '(sem nome)')}</b>${v.vendaInterna ? ' <span class="st">interna</span>' : ''}<br><small class="muted">${v.itens.length} ${v.itens.length === 1 ? 'fórmula' : 'fórmulas'}${v.aprovacao && v.aprovacao.status === 'pendente' ? ' · desconto em aprovação' : ''}</small></td>
     <td>${esc(v.vendedorNome || '')}</td>
@@ -1379,6 +1379,7 @@ function recebidoTxt(v) {
   const p = v.pagamento;
   if (!p || (!p.recebido && !p.pendentes)) return v.status === 'rascunho' ? '' : '<small class="muted">nada ainda</small>';
   const extra = p.pagoIntegral ? '<small class="cob-rec is-ok">pago por inteiro</small>' : `<small class="cob-rec">falta ${brl(p.saldo)}${p.pendentes ? ` · ${p.pendentes} em aberto` : ''}</small>`;
+  if (p.aEstornar > 0) return `${brl(p.recebido)}<br><small class="err">estornar ao cliente</small>`;
   return `${brl(p.recebido)}<br>${extra}${p.divergentes ? '<br><small class="err">valor a conferir</small>' : ''}`;
 }
 const fmtDataISO = iso => (iso ? new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }) : '');
@@ -1473,7 +1474,7 @@ function renderVendaAdm() {
     </div>
     ${v.status === 'rascunho' || (v.status === 'cancelado' && !v.comissao.pago) ? `<div class="dsec">
       <h4>Excluir venda</h4>
-      <p class="hint">Para vendas de teste ou lançadas por engano. Some da lista do vendedor e das comissões. Não dá para desfazer.</p>
+      <p class="hint">Para vendas de teste ou lançadas por engano. Some da lista do vendedor e das comissões. Não dá para desfazer.${v.pagamento && v.pagamento.recebido > 0 ? ' Com pagamento do cliente, só depois de registrar o estorno.' : ''}</p>
       <button type="button" class="btn btn--danger-ghost btn--sm" data-va-del>Excluir esta venda</button>
     </div>` : ''}`;
   ajustarStatusForm();
@@ -1484,9 +1485,10 @@ function renderVendaAdm() {
       onMudou: d => {
         loadVendasAdm();
         if (d.venda && va.aberta && d.venda.id === va.aberta.id && (d.venda.status !== va.aberta.status || d.venda.datas.pagoIntegralEm !== va.aberta.datas.pagoIntegralEm)) {
+          const mudouStatus = d.venda.status !== va.aberta.status;
           va.aberta = d.venda; renderVendaAdm();
-          toast(`Status da venda: ${VSTN[d.venda.status]}.`, 'ok');
-        }
+          if (mudouStatus) toast(`Status da venda: ${VSTN[d.venda.status]}.`, 'ok');
+        } else if (d.venda && va.aberta && d.venda.id === va.aberta.id) va.aberta = d.venda;
       },
     });
   }
@@ -1513,7 +1515,7 @@ $('#vaBodyDet').addEventListener('click', async e => {
   const ok = await modal({
     title: `Mudar para "${VSTN[novo]}"?`,
     html: novo === 'quitado' ? `<p>A comissão de <b>${brl(v.comissao.valor)}</b> fica liberada para pagamento, contando o pagamento compensado em <b>${dBR(data)}</b>.</p>`
-      : ['cancelado', 'devolvido'].includes(novo) ? `<p>A comissão desta venda deixa de valer.${v.comissao.pago ? ` O valor já pago (${brl(v.comissao.pago)}) vira débito e sai do próximo pagamento do vendedor.` : ''}</p>`
+      : ['cancelado', 'devolvido'].includes(novo) ? `<p>A comissão desta venda deixa de valer.${v.comissao.pago ? ` O valor já pago (${brl(v.comissao.pago)}) vira débito e sai do próximo pagamento do vendedor.` : ''}</p>${v.pagamento && v.pagamento.pendentes ? `<p>As cobranças em aberto desta venda serão canceladas.</p>` : ''}${v.pagamento && v.pagamento.recebido > 0 ? `<p>O cliente já pagou <b>${brl(v.pagamento.recebido)}</b>. Mudar o status aqui <b>não devolve o dinheiro</b>: o estorno é feito no app da InfinitePay (ou devolvendo o Pix). Depois, registre o estorno em cada pagamento.</p>` : ''}`
       : '<p>O vendedor vê a mudança na lista de vendas dele.</p>',
     ok: 'Mudar status', danger: ['cancelado', 'devolvido'].includes(novo),
   });
@@ -1522,7 +1524,8 @@ $('#vaBodyDet').addEventListener('click', async e => {
   if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
   if (!r.ok) return toast(r.data.error || 'Não foi possível mudar o status.', 'err');
   va.aberta = r.data; renderVendaAdm(); $('#vaBodyDet').scrollTop = 0;
-  toast(`Status alterado para ${VSTN[r.data.status]}.`, 'ok');
+  if (r.data.pagamento && r.data.pagamento.aEstornar > 0) toast(`Status alterado para ${VSTN[r.data.status]}. Falta estornar ${brl(r.data.pagamento.aEstornar)} ao cliente no app da InfinitePay.`, 'err');
+  else toast(`Status alterado para ${VSTN[r.data.status]}.`, 'ok');
   loadVendasAdm();
 });
 async function acaoLgpd(acao) {

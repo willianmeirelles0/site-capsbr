@@ -23,7 +23,19 @@
    options.single_payment = true (um pagamento por link). Não há opção para
    mudar isso. As opções avançadas só valem com a chave da API
    (INFINITEPAY_API_KEY, cabeçalho X-Api-Key); sem ela, o link InfinitePay
-   fica indisponível, para nunca sair um link com a taxa por conta da CapsBR. */
+   fica indisponível, para nunca sair um link com a taxa por conta da CapsBR.
+
+   Validade: todo link InfinitePay vence em 30 dias (options.valid_until).
+   Vencido, ele deixa de contar como "em aberto"; se o pagamento tiver sido
+   feito antes do vencimento, a consulta ainda confirma.
+
+   Cancelamento e estorno:
+   - cancelar ou devolver a venda cancela as cobranças em aberto;
+   - a API da InfinitePay não estorna nem desliga links: o estorno é feito no
+     app da InfinitePay (ou devolvendo o Pix) e depois o Admin usa
+     "Registrar estorno", que tira o valor do recebido;
+   - pagamento que chega com a venda cancelada é registrado, não muda o status
+     da venda e fica marcado "a estornar" para o Admin. */
 import crypto from 'node:crypto';
 import { clean } from '../../admin/validate.js';
 import { kvGet, kvSet, kvDel, kvSadd, kvSrem, kvSmembers, kvIncr } from './store.js';
@@ -48,6 +60,12 @@ export const TIPOS = { sinal: 'Sinal', saldo: 'Saldo', livre: 'Valor livre' };
 export const METODOS = { infinitepay: 'Link InfinitePay (cartão ou Pix)', pix: 'Pix direto' };
 export const MAX_ABERTAS = 10;
 export const VALOR_MIN = 1;
+export const VALIDADE_DIAS = 30;
+export const ENCERRADA = ['cancelado', 'devolvido'];
+/** link InfinitePay vencido e ainda sem pagamento */
+export const expirada = (c, agora = Date.now()) => c.status === 'pendente' && !!c.expiraEm && Date.parse(c.expiraEm) <= agora;
+const emAbertoAgora = (c, agora) => c.status === 'pendente' && !expirada(c, agora);
+const FEITA = ['pago', 'estornada'];
 
 export class ErroPagamento extends Error {}
 
@@ -166,16 +184,21 @@ async function comTrava(id, fn) {
 }
 
 /* ---------- resumo e valores ---------- */
-export function resumoPagamento(venda, cobrancas) {
+export function resumoPagamento(venda, cobrancas, agora = Date.now()) {
   const doVenda = cobrancas.filter(c => c.vendaId === venda.id);
+  const abertas = doVenda.filter(c => emAbertoAgora(c, agora));
+  const soma = l => round2(l.reduce((s, c) => s + c.valor, 0));
   const total = round2((venda.totais && venda.totais.total) || 0);
-  const recebido = round2(doVenda.filter(c => c.status === 'pago').reduce((s, c) => s + c.valor, 0));
-  const emAberto = round2(doVenda.filter(c => c.status === 'pendente').reduce((s, c) => s + c.valor, 0));
+  const recebido = soma(doVenda.filter(c => c.status === 'pago'));
   return {
-    total, recebido, emAberto, saldo: round2(Math.max(0, total - recebido)),
+    total, recebido, emAberto: soma(abertas), saldo: round2(Math.max(0, total - recebido)),
     pagoIntegral: total > 0 && recebido >= total - 0.009,
-    cobrancas: doVenda.length, pendentes: doVenda.filter(c => c.status === 'pendente').length,
+    cobrancas: doVenda.length, pendentes: abertas.length,
     divergentes: doVenda.filter(c => c.status === 'pendente' && c.divergencia).length,
+    expiradas: doVenda.filter(c => expirada(c, agora)).length,
+    estornado: soma(doVenda.filter(c => c.status === 'estornada')),
+    // venda cancelada ou devolvida com dinheiro do cliente ainda não estornado
+    aEstornar: ENCERRADA.includes(venda.status) ? recebido : 0,
   };
 }
 export function sugestoes(venda, resumo, cfg) {
@@ -206,8 +229,8 @@ export function novaCobranca({ venda, body = {}, cfg, cobrancas, ator, agora = n
   if (metodo === 'infinitepay' && !cfg.handle) return { error: 'A InfiniteTag da CapsBR ainda não foi configurada.', status: 409 };
   if (metodo === 'infinitepay' && !apiKeyConfigurada()) return { error: SEM_CHAVE, status: 409 };
   const doVenda = cobrancas.filter(c => c.vendaId === venda.id);
-  if (doVenda.filter(c => c.status === 'pendente').length >= MAX_ABERTAS) return { error: `Esta venda já tem ${MAX_ABERTAS} cobranças em aberto. Cancele as que não valem mais.`, status: 409 };
-  const resumo = resumoPagamento(venda, doVenda), sug = sugestoes(venda, resumo, cfg);
+  if (doVenda.filter(c => emAbertoAgora(c, Date.parse(agora))).length >= MAX_ABERTAS) return { error: `Esta venda já tem ${MAX_ABERTAS} cobranças em aberto. Cancele as que não valem mais.`, status: 409 };
+  const resumo = resumoPagamento(venda, doVenda, Date.parse(agora)), sug = sugestoes(venda, resumo, cfg);
   let valor, descricao;
   if (tipo === 'sinal') { valor = sug.sinal; descricao = `Sinal de ${String(cfg.sinalPct).replace('.', ',')}% do pedido`; }
   else if (tipo === 'saldo') {
@@ -227,7 +250,7 @@ export function novaCobranca({ venda, body = {}, cfg, cobrancas, ator, agora = n
     id: crypto.randomBytes(9).toString('hex'), vendaId: venda.id, vendedorId: venda.vendedorId,
     tipo, descricao, valor, metodo, status: 'pendente', criadaEm: agora,
     criadaPor: { tipo: ator.tipo, id: ator.id, nome: ator.nome },
-    ...(metodo === 'infinitepay' ? { handle: cfg.handle } : {}),
+    ...(metodo === 'infinitepay' ? { handle: cfg.handle, expiraEm: new Date(Date.parse(agora) + VALIDADE_DIAS * 864e5).toISOString() } : {}),
   };
   if (metodo === 'pix') doc.pix = { codigo: brCode({ chave: cfg.pix.chave, nome: cfg.pix.nome, cidade: cfg.pix.cidade, valor, txid: doc.id }), nome: cfg.pix.nome, chave: cfg.pix.chave };
   return { doc, aviso };
@@ -255,6 +278,7 @@ export async function criarLinkInfinitePay(cob, venda, base, fetchImpl = fetch) 
     webhook_url: urlWebhook(cob.id, base),
     options: { assured_installments: PARCELAS_ASSUMIDAS, single_payment: true },
   };
+  if (cob.expiraEm) body.options.valid_until = cob.expiraEm;
   const customer = {};
   if (c.nome) customer.name = c.nome;
   if (c.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) customer.email = c.email;
@@ -300,7 +324,7 @@ const idTransacao = s => String(s || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0,
  */
 export async function processarInfinitePay(cob, ref = {}, { fetchImpl = fetch, origem = 'webhook' } = {}) {
   if (!cob || cob.metodo !== 'infinitepay') return { cob, estado: 'ignorado' };
-  if (cob.status === 'pago') return { cob, estado: 'ja_pago' };
+  if (FEITA.includes(cob.status)) return { cob, estado: 'ja_pago' };
   const transactionNsu = idTransacao(ref.transactionNsu) || (cob.infinitepay && cob.infinitepay.transactionNsu) || '';
   const slug = idTransacao(ref.slug) || (cob.infinitepay && cob.infinitepay.slug) || '';
   if (!transactionNsu || !slug) return { cob, estado: 'sem_aviso' };
@@ -308,7 +332,7 @@ export async function processarInfinitePay(cob, ref = {}, { fetchImpl = fetch, o
   if (n > 30) return { cob, estado: 'limite' };
   const r = await comTrava(cob.id, async () => {
     const atual = await getCobranca(cob.id);
-    if (!atual || atual.status === 'pago') return { cob: atual, estado: 'ja_pago' };
+    if (!atual || FEITA.includes(atual.status)) return { cob: atual || cob, estado: 'ja_pago' };
     const data = await consultarInfinitePay(atual, { transactionNsu, slug }, fetchImpl);
     const av = avaliarConsulta(atual, data);
     const ip = { ...(atual.infinitepay || {}), transactionNsu, slug, consultadoEm: new Date().toISOString(), origem };
@@ -322,17 +346,19 @@ export async function processarInfinitePay(cob, ref = {}, { fetchImpl = fetch, o
     if (data.capture_method) ip.metodoCaptura = clean(data.capture_method, 30);
     if (Number.isFinite(Number(data.installments))) ip.parcelas = Number(data.installments);
     if (Number.isFinite(Number(data.paid_amount))) ip.pagoCentavos = Number(data.paid_amount);
-    const out = marcarPago(atual, { por: 'infinitepay', data: hojeSP(), infinitepay: ip });
+    const vendaAtual = await getVenda(atual.vendaId);
+    const out = marcarPago(atual, { por: 'infinitepay', data: hojeSP(), infinitepay: ip, vendaEncerrada: !!vendaAtual && ENCERRADA.includes(vendaAtual.status) });
     await saveCobranca(out);
     const venda = await atualizarVenda(out.vendaId, { data: out.pagoData, ator: SISTEMA, nota: 'Pagamento confirmado pela InfinitePay' });
-    return { cob: out, estado: 'pago', venda };
+    return { cob: out, estado: 'pago', venda, aEstornar: !!out.pagaComVendaEncerrada };
   });
   return r.ocupada ? { cob, estado: 'ocupada' } : r;
 }
 
-function marcarPago(cob, { por, data, infinitepay, obs }) {
+function marcarPago(cob, { por, data, infinitepay, obs, vendaEncerrada }) {
   const out = { ...cob, status: 'pago', pagoEm: new Date().toISOString(), pagoData: data, confirmadoPor: por };
   if (cob.status === 'cancelada') out.pagaDepoisDeCancelada = true;
+  if (vendaEncerrada) out.pagaComVendaEncerrada = true;
   if (infinitepay) out.infinitepay = infinitepay;
   if (obs) out.obs = obs;
   delete out.divergencia;
@@ -342,10 +368,11 @@ function marcarPago(cob, { por, data, infinitepay, obs }) {
 /** o Admin registra um recebimento (Pix direto, ou link com divergência conferida no app) */
 export async function registrarRecebimento(cob, { data, obs, ator }) {
   if (cob.status === 'pago') return { error: 'Esta cobrança já está paga.', status: 409 };
+  if (cob.status === 'estornada') return { error: 'Esta cobrança foi estornada.', status: 409 };
   if (!dataValida(data) || data > hojeSP()) return { error: 'Informe a data em que o dinheiro entrou (hoje ou antes).', status: 422 };
   const r = await comTrava(cob.id, async () => {
     const atual = await getCobranca(cob.id);
-    if (!atual || atual.status === 'pago') return { error: 'Esta cobrança já está paga.', status: 409 };
+    if (!atual || FEITA.includes(atual.status)) return { error: 'Esta cobrança já está paga.', status: 409 };
     const out = marcarPago(atual, { por: 'admin', data, obs: clean(obs, 200) });
     await saveCobranca(out);
     const venda = await atualizarVenda(out.vendaId, { data, ator, nota: atual.metodo === 'pix' ? 'Pix recebido, registrado pela CapsBR' : 'Pagamento registrado pela CapsBR' });
@@ -360,12 +387,69 @@ export async function desfazerRecebimento(cob) {
   const out = { ...cob, status: 'pendente' };
   for (const k of ['pagoEm', 'pagoData', 'confirmadoPor', 'obs', 'pagaDepoisDeCancelada']) delete out[k];
   await saveCobranca(out);
-  const venda = await getVenda(out.vendaId);
-  if (venda && venda.datas.pagoIntegralEm) {
-    const resumo = resumoPagamento(venda, await cobrancasDaVenda(venda.id));
-    if (!resumo.pagoIntegral) { const v = JSON.parse(JSON.stringify(venda)); delete v.datas.pagoIntegralEm; await saveVenda(v); }
-  }
+  await revisarPagoIntegral(out.vendaId);
   return { cob: out };
+}
+
+/** tira a marca "pago por inteiro" se o recebido baixou (o status da venda não volta sozinho) */
+async function revisarPagoIntegral(vendaId) {
+  const venda = await getVenda(vendaId);
+  if (!venda || !venda.datas.pagoIntegralEm) return;
+  const resumo = resumoPagamento(venda, await cobrancasDaVenda(venda.id));
+  if (!resumo.pagoIntegral) { const v = JSON.parse(JSON.stringify(venda)); delete v.datas.pagoIntegralEm; await saveVenda(v); }
+}
+
+/**
+ * O Admin registra que devolveu o dinheiro ao cliente (estorno feito no app da
+ * InfinitePay, ou Pix devolvido). O valor sai do recebido.
+ */
+export async function registrarEstorno(cob, { data, obs, ator }) {
+  if (cob.status !== 'pago') return { error: 'Só dá para registrar estorno de uma cobrança paga.', status: 409 };
+  if (!dataValida(data) || data > hojeSP()) return { error: 'Informe a data do estorno (hoje ou antes).', status: 422 };
+  if (cob.pagoData && data < cob.pagoData) return { error: 'O estorno não pode ser antes do pagamento.', status: 422 };
+  const r = await comTrava(cob.id, async () => {
+    const atual = await getCobranca(cob.id);
+    if (!atual || atual.status !== 'pago') return { error: 'Esta cobrança não está mais como paga.', status: 409 };
+    const out = { ...atual, status: 'estornada', estorno: { data, em: new Date().toISOString(), por: { tipo: ator.tipo, id: ator.id, nome: ator.nome }, obs: clean(obs, 200) } };
+    await saveCobranca(out);
+    await revisarPagoIntegral(out.vendaId);
+    return { cob: out };
+  });
+  return r.ocupada ? { error: 'Esta cobrança está sendo atualizada. Tente de novo.', status: 409 } : r;
+}
+
+/** desfaz um estorno registrado por engano: a cobrança volta a contar como paga */
+export async function desfazerEstorno(cob, { ator }) {
+  if (cob.status !== 'estornada') return { error: 'Esta cobrança não está estornada.', status: 409 };
+  const r = await comTrava(cob.id, async () => {
+    const atual = await getCobranca(cob.id);
+    if (!atual || atual.status !== 'estornada') return { error: 'Esta cobrança não está estornada.', status: 409 };
+    const out = { ...atual, status: 'pago' };
+    delete out.estorno;
+    await saveCobranca(out);
+    const venda = await atualizarVenda(out.vendaId, { data: out.pagoData, ator, nota: 'Estorno desfeito pela CapsBR' });
+    return { cob: out, venda };
+  });
+  return r.ocupada ? { error: 'Esta cobrança está sendo atualizada. Tente de novo.', status: 409 } : r;
+}
+
+/**
+ * Venda cancelada ou devolvida: cancela as cobranças em aberto (vencidas
+ * também). Uma cobrança sendo confirmada neste instante fica como está.
+ */
+export async function encerrarCobrancasDaVenda(vendaId, ator, motivo = 'Venda cancelada') {
+  let canceladas = 0;
+  for (const c of await cobrancasDaVenda(vendaId)) {
+    if (c.status !== 'pendente') continue;
+    const r = await comTrava(c.id, async () => {
+      const atual = await getCobranca(c.id);
+      if (!atual || atual.status !== 'pendente') return {};
+      await saveCobranca({ ...atual, status: 'cancelada', canceladaEm: new Date().toISOString(), canceladaPor: { tipo: ator.tipo, id: ator.id, nome: ator.nome }, motivoCancelamento: clean(motivo, 80) });
+      return { ok: true };
+    });
+    if (r.ok) canceladas++;
+  }
+  return { canceladas };
 }
 
 export async function cancelarCobranca(cob, ator) {
@@ -415,7 +499,9 @@ export async function atualizarVenda(vendaId, { data, ator = SISTEMA, nota = '' 
 /* ---------- visões ---------- */
 export function cobrancaView(c, base, { interno = false } = {}) {
   const out = {
-    id: c.id, tipo: c.tipo, descricao: c.descricao, valor: c.valor, metodo: c.metodo, status: c.status,
+    id: c.id, tipo: c.tipo, descricao: c.descricao, valor: c.valor, metodo: c.metodo, status: expirada(c) ? 'expirada' : c.status,
+    expiraEm: c.expiraEm || null, estornoData: (c.estorno && c.estorno.data) || null,
+    pagaComVendaEncerrada: !!c.pagaComVendaEncerrada, motivoCancelamento: c.motivoCancelamento || '',
     criadaEm: c.criadaEm, criadaPor: c.criadaPor ? (interno ? c.criadaPor.nome : (c.criadaPor.tipo === 'admin' ? 'CapsBR' : c.criadaPor.nome)) : '',
     pagoData: c.pagoData || null, confirmadoPor: c.confirmadoPor || null, canceladaEm: c.canceladaEm || null,
     pagaDepoisDeCancelada: !!c.pagaDepoisDeCancelada, divergente: !!c.divergencia,
@@ -431,6 +517,7 @@ export function cobrancaView(c, base, { interno = false } = {}) {
     out.obs = c.obs || '';
     if (c.divergencia) out.divergencia = c.divergencia;
     if (c.canceladaPor) out.canceladaPor = c.canceladaPor.nome;
+    if (c.estorno) { out.estornadoPor = c.estorno.por.nome; out.estornoObs = c.estorno.obs || ''; }
   }
   return out;
 }
@@ -440,7 +527,7 @@ export async function painelCobrancas(venda, base, { interno = false } = {}) {
   const [cfg, cobs] = await Promise.all([getCfgPagamentos(), cobrancasDaVenda(venda.id)]);
   const resumo = resumoPagamento(venda, cobs);
   return {
-    resumo, sugestoes: sugestoes(venda, resumo, cfg), cobravel: COBRAVEL.includes(venda.status),
+    resumo, sugestoes: sugestoes(venda, resumo, cfg), cobravel: COBRAVEL.includes(venda.status), encerrada: ENCERRADA.includes(venda.status), validadeDias: VALIDADE_DIAS,
     metodos: { infinitepay: !!cfg.handle && apiKeyConfigurada() && pagamentosConfigurado(), pix: !!cfg.pix.chave && pagamentosConfigurado() },
     configurado: pagamentosConfigurado(),
     cobrancas: cobs.slice().reverse().map(c => cobrancaView(c, base, { interno })),

@@ -12,7 +12,7 @@ import { json } from './_lib/auth.js';
 import { storeKind } from './_lib/store.js';
 import { audit } from './_lib/audit.js';
 import {
-  getCobranca, tokenValido, pagamentosConfigurado, processarInfinitePay, refPedido, reciboOk, ErroPagamento, SISTEMA,
+  getCobranca, tokenValido, pagamentosConfigurado, processarInfinitePay, refPedido, reciboOk, ErroPagamento, SISTEMA, expirada,
 } from './_lib/cobrancas.js';
 
 const params = req => new URL(req.url).searchParams;
@@ -29,7 +29,7 @@ async function carregar(req) {
 function publico(cob, extra = {}) {
   const out = {
     ref: refPedido(cob.vendaId), descricao: cob.descricao, valor: cob.valor, metodo: cob.metodo,
-    status: cob.status === 'pago' ? 'pago' : cob.status === 'cancelada' ? 'cancelada' : 'pendente',
+    status: ['pago', 'cancelada', 'estornada'].includes(cob.status) ? cob.status : expirada(cob) ? 'expirada' : 'pendente',
     pagoData: cob.status === 'pago' ? cob.pagoData : null,
   };
   if (out.status === 'pendente' && cob.metodo === 'pix' && cob.pix) out.pix = { codigo: cob.pix.codigo, nome: cob.pix.nome };
@@ -40,7 +40,7 @@ function publico(cob, extra = {}) {
 }
 
 async function registrar(res, origem) {
-  if (res.estado === 'pago') await audit({ ator: SISTEMA, acao: 'cobranca.paga', alvo: `venda ${res.cob.vendaId}`, detalhe: `cobrança ${res.cob.id} (${origem})${res.venda && res.venda.passos.length ? `, venda: ${res.venda.passos.join(', ')}` : ''}` });
+  if (res.estado === 'pago') await audit({ ator: SISTEMA, acao: 'cobranca.paga', alvo: `venda ${res.cob.vendaId}`, detalhe: `cobrança ${res.cob.id} (${origem})${res.venda && res.venda.passos.length ? `, venda: ${res.venda.passos.join(', ')}` : ''}${res.aEstornar ? ', venda cancelada: estornar no app da InfinitePay' : ''}` });
   if (res.estado === 'divergente') await audit({ ator: SISTEMA, acao: 'cobranca.divergente', alvo: `venda ${res.cob.vendaId}`, resultado: 'bloqueada', detalhe: `cobrança ${res.cob.id}: valor pago diferente do cobrado` });
 }
 
@@ -50,7 +50,7 @@ export async function GET(req) {
     const { cob, erro } = await carregar(req);
     if (erro) return erro;
     const sp = params(req), tx = sp.get('transaction_nsu'), slug = sp.get('slug') || sp.get('invoice_slug');
-    if (cob.metodo === 'infinitepay' && cob.status !== 'pago' && tx && slug) {
+    if (cob.metodo === 'infinitepay' && !['pago', 'estornada'].includes(cob.status) && tx && slug) {
       try {
         const res = await processarInfinitePay(cob, { transactionNsu: tx, slug, receiptUrl: sp.get('receipt_url') }, { origem: 'retorno' });
         await registrar(res, 'retorno do cliente');

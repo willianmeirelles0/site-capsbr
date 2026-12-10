@@ -33,7 +33,7 @@ import { getVenda, saveVenda, deleteVenda, listVendas, montarVenda, mudarStatus,
 import { montarConta, getDadosComissao, contaParaVendedor, comissaoDaVenda, valorPagoDe, hojeSP, montarExtrato } from '../_lib/comissoes.js';
 import {
   listCobrancas, cobrancasDaVenda, resumoPagamento, painelCobrancas, criarCobranca, cancelarCobranca, getCobranca,
-  processarInfinitePay, cobrancaView, baseUrl, ErroPagamento,
+  processarInfinitePay, cobrancaView, baseUrl, ErroPagamento, encerrarCobrancasDaVenda,
 } from '../_lib/cobrancas.js';
 
 const rota = req => new URL(req.url).searchParams.get('r') || '';
@@ -162,6 +162,10 @@ export const POST = vendedorOnly(async (req, { user }) => {
     if (res.error) return json({ error: res.error }, res.status || 409);
     await saveVenda(res.doc);
     await audit({ ator: atorDe(user), acao: `venda.status.${novo}`, alvo: v.id, detalhe: novo === 'cancelado' ? res.doc.motivo : '' });
+    if (novo === 'cancelado') {
+      const enc = await encerrarCobrancasDaVenda(v.id, ator(user), 'Venda cancelada');
+      if (enc.canceladas) await audit({ ator: atorDe(user), acao: 'cobranca.cancelar', alvo: `venda ${v.id}`, detalhe: `${enc.canceladas} em aberto, junto com a venda` });
+    }
     return json(verVenda(res.doc, await cobrancasDaVenda(v.id)));
   }
   if (r === 'cobrancas') {

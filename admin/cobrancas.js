@@ -8,7 +8,7 @@ const dBR = s => (s ? s.slice(0, 10).split('-').reverse().join('/') : '');
 const hoje = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
 const pctTxt = n => String(n).replace('.', ',') + '%';
 
-const ST = { pendente: ['Em aberto', 'st--aguardando_sinal'], pago: ['Pago', 'st--quitado'], cancelada: ['Cancelada', ''] };
+const ST = { pendente: ['Em aberto', 'st--aguardando_sinal'], pago: ['Pago', 'st--quitado'], cancelada: ['Cancelada', ''], expirada: ['Vencida', ''], estornada: ['Estornada', 'st--cancelado'] };
 const METODO = { infinitepay: 'Link InfinitePay', pix: 'Pix direto' };
 const CAPTURA = { credit_card: 'cartão de crédito', pix: 'Pix', debit_card: 'cartão de débito' };
 const ESTADO = {
@@ -67,7 +67,7 @@ function mensagem(c, cliente) {
  * api(path, { method, body }) → { ok, status, data }
  */
 export function painelCobrancas(box, opts) {
-  const st = { p: null, form: { tipo: 'sinal', metodo: 'infinitepay', valor: '', descricao: '' }, qr: new Set(), receber: null, ocupado: false };
+  const st = { p: null, form: { tipo: 'sinal', metodo: 'infinitepay', valor: '', descricao: '' }, qr: new Set(), receber: null, estornar: null, ocupado: false };
   const url = r => `${opts.rota}?r=${r}`;
   const falhou = r => { if (opts.sessaoExpirou && opts.sessaoExpirou(r)) return true; if (!r.ok) { opts.toast(r.data.error || 'Não foi possível concluir.', 'err'); return true; } return false; };
 
@@ -99,7 +99,12 @@ export function painelCobrancas(box, opts) {
       if (opts.interno) acts.push(`<button type="button" class="btn btn--sm btn--primary" data-c="receber">${c.metodo === 'pix' ? 'Pix recebido' : 'Registrar recebimento'}</button>`);
       acts.push(`<button type="button" class="btn btn--sm btn--danger-ghost" data-c="cancelar">Cancelar</button>`);
     }
-    if (c.status === 'pago' && opts.interno && c.confirmadoPor === 'admin') acts.push(`<button type="button" class="btn btn--sm btn--danger-ghost" data-c="desfazer">Desfazer recebimento</button>`);
+    if (c.status === 'expirada' && c.metodo === 'infinitepay') acts.push(`<button type="button" class="btn btn--sm btn--ghost" data-c="verificar">Verificar pagamento</button>`);
+    if (c.status === 'pago' && opts.interno) {
+      acts.push(`<button type="button" class="btn btn--sm btn--ghost" data-c="estornar">Registrar estorno</button>`);
+      if (c.confirmadoPor === 'admin') acts.push(`<button type="button" class="btn btn--sm btn--danger-ghost" data-c="desfazer">Desfazer recebimento</button>`);
+    }
+    if (c.status === 'estornada' && opts.interno) acts.push(`<button type="button" class="btn btn--sm btn--danger-ghost" data-c="desfazerestorno">Desfazer estorno</button>`);
     const info = [];
     info.push(`${esc(METODO[c.metodo] || c.metodo)}`);
     info.push(`gerada em ${dBR(c.criadaEm)}${c.criadaPor ? ' por ' + esc(c.criadaPor) : ''}`);
@@ -108,17 +113,28 @@ export function painelCobrancas(box, opts) {
       if (c.metodoCaptura) info.push(CAPTURA[c.metodoCaptura] || c.metodoCaptura);
       if (c.parcelas > 1) info.push(`${c.parcelas}x`);
     }
-    if (c.status === 'cancelada') info.push(`cancelada em ${dBR(c.canceladaEm)}${c.canceladaPor ? ' por ' + esc(c.canceladaPor) : ''}`);
+    if (c.status === 'pendente' && c.expiraEm) info.push(`vence em ${dBR(c.expiraEm)}`);
+    if (c.status === 'expirada') info.push(`venceu em ${dBR(c.expiraEm)} sem pagamento`);
+    if (c.status === 'cancelada') info.push(`cancelada em ${dBR(c.canceladaEm)}${c.canceladaPor ? ' por ' + esc(c.canceladaPor) : ''}${c.motivoCancelamento ? ` (${esc(c.motivoCancelamento.toLowerCase())})` : ''}`);
+    if (c.status === 'estornada') info.push(`paga em ${dBR(c.pagoData)}, estornada em ${dBR(c.estornoData)}${c.estornadoPor ? ' por ' + esc(c.estornadoPor) : ''}`);
     const avisos = [];
     if (c.divergente) avisos.push(`<p class="banner banner--warn">A InfinitePay mostra um valor pago menor que o cobrado.${opts.interno ? ' Confira no app da InfinitePay e, se estiver certo, registre o recebimento.' : ' A CapsBR vai conferir.'}</p>`);
-    if (c.pagaDepoisDeCancelada) avisos.push('<p class="banner banner--warn">Esta cobrança tinha sido cancelada, mas o cliente pagou. O valor conta como recebido.</p>');
+    if (c.status === 'pago' && c.pagaComVendaEncerrada) avisos.push(`<p class="banner banner--warn">O cliente pagou com a venda já cancelada.${opts.interno ? ' Estorne no app da InfinitePay e depois use "Registrar estorno".' : ' A CapsBR cuida da devolução.'}</p>`);
+    else if (c.status === 'pago' && c.pagaDepoisDeCancelada) avisos.push(`<p class="banner banner--warn">Esta cobrança tinha sido cancelada, mas o cliente pagou. O valor conta como recebido.${opts.interno ? ' Se não era para valer, estorne no app da InfinitePay e use "Registrar estorno".' : ''}</p>`);
+    if (c.status === 'expirada') avisos.push('<p class="hint">O link venceu. Se o cliente ainda vai pagar, gere uma cobrança nova.</p>');
     const receber = st.receber === c.id ? `<div class="cob__receber">
         <label class="field"><span>Data em que o dinheiro entrou</span><input type="date" data-rc="data" value="${hoje()}" max="${hoje()}"></label>
         <label class="field"><span>Observação <i class="opt">opcional</i></span><input type="text" data-rc="obs" maxlength="200" placeholder="Ex.: conferido no extrato do banco"></label>
         <div class="field field--btn"><button type="button" class="btn btn--sm btn--primary" data-c="receberok">Confirmar recebimento</button></div>
         <div class="field field--btn"><button type="button" class="btn btn--sm btn--ghost" data-c="receberx">Voltar</button></div>
+      </div>` : st.estornar === c.id ? `<div class="cob__receber">
+        <p class="hint cob__full">Primeiro faça o estorno no app da InfinitePay${c.metodo === 'pix' ? ' (ou devolva o Pix pelo banco)' : ''}. Aqui você só registra que ele foi feito.</p>
+        <label class="field"><span>Data do estorno</span><input type="date" data-rc="data" value="${hoje()}" min="${esc(c.pagoData || '')}" max="${hoje()}"></label>
+        <label class="field"><span>Observação <i class="opt">opcional</i></span><input type="text" data-rc="obs" maxlength="200" placeholder="Ex.: estornado no app em 10/12"></label>
+        <div class="field field--btn"><button type="button" class="btn btn--sm btn--primary" data-c="estornarok">Confirmar estorno</button></div>
+        <div class="field field--btn"><button type="button" class="btn btn--sm btn--ghost" data-c="receberx">Voltar</button></div>
       </div>` : '';
-    return `<li class="cob__item${c.status === 'cancelada' ? ' is-off' : ''}" data-id="${esc(c.id)}">
+    return `<li class="cob__item${['cancelada', 'expirada', 'estornada'].includes(c.status) ? ' is-off' : ''}" data-id="${esc(c.id)}">
       <div class="cob__top"><div><b>${esc(c.descricao)}</b> <span class="st ${cls}">${esc(nome)}</span><br><small class="muted">${info.join(' · ')}</small>
         ${opts.interno && c.obs ? `<br><small class="muted">Obs.: ${esc(c.obs)}</small>` : ''}
         ${c.recibo ? `<br><a class="linkish" href="${esc(c.recibo)}" target="_blank" rel="noopener">Ver comprovante</a>` : ''}</div>
@@ -149,7 +165,7 @@ export function painelCobrancas(box, opts) {
         <label class="cob__op"><input type="radio" name="cobMet-${esc(opts.vendaId)}" value="infinitepay" ${f.metodo === 'infinitepay' ? 'checked' : ''} ${p.metodos.infinitepay ? '' : 'disabled'}><span><b>Link InfinitePay</b><small>${p.metodos.infinitepay ? 'Cartão em até 12x ou Pix. Confirma sozinho.' : 'Ainda não liberado.'}</small></span></label>
         <label class="cob__op"><input type="radio" name="cobMet-${esc(opts.vendaId)}" value="pix" ${f.metodo === 'pix' ? 'checked' : ''} ${p.metodos.pix ? '' : 'disabled'}><span><b>Pix direto</b><small>${p.metodos.pix ? 'QR Code na conta da CapsBR. A CapsBR confirma.' : 'Ainda não configurado.'}</small></span></label>
       </div>
-      <p class="hint">Os juros do parcelamento no cartão ficam sempre com o cliente.</p>
+      <p class="hint">Os juros do parcelamento no cartão ficam sempre com o cliente. O link vence em ${p.validadeDias || 30} dias.</p>
       <div class="ped-acts"><button type="button" class="btn btn--primary btn--sm" data-c="gerar" ${st.ocupado ? 'disabled' : ''}>${st.ocupado ? 'Gerando…' : 'Gerar cobrança'}</button></div>
     </div>`;
   }
@@ -161,10 +177,12 @@ export function painelCobrancas(box, opts) {
       <div class="cob__sum">
         <div><span>Total do pedido</span><b>${brl(r.total)}</b></div>
         <div><span>Recebido</span><b class="${r.recebido > 0 ? 'ok' : ''}">${brl(r.recebido)}</b></div>
-        <div><span>Em aberto</span><b>${brl(r.emAberto)}</b></div>
-        <div><span>Falta receber</span><b>${brl(r.saldo)}</b></div>
+        ${p.encerrada ? '' : `<div><span>Em aberto</span><b>${brl(r.emAberto)}</b></div>
+        <div><span>Falta receber</span><b>${brl(r.saldo)}</b></div>`}
+        ${r.estornado > 0 ? `<div><span>Estornado</span><b>${brl(r.estornado)}</b></div>` : ''}
       </div>
-      ${r.pagoIntegral ? '<p class="banner banner--info">Pedido pago por inteiro.</p>' : ''}
+      ${r.aEstornar > 0 ? `<p class="banner banner--warn"><span>${opts.interno ? `Esta venda foi cancelada e tem <b>${brl(r.aEstornar)}</b> recebidos do cliente. O estorno é feito no app da InfinitePay (ou devolvendo o Pix). Depois, use "Registrar estorno" em cada pagamento.` : `Esta venda foi cancelada e o cliente já tinha pago ${brl(r.aEstornar)}. A CapsBR cuida da devolução.`}</span></p>`
+        : r.pagoIntegral ? '<p class="banner banner--info">Pedido pago por inteiro.</p>' : ''}
       ${p.cobrancas.length ? `<ul class="cob__list">${p.cobrancas.map(linha).join('')}</ul>` : '<p class="muted">Nenhuma cobrança gerada ainda.</p>'}
       ${form()}
     </div>`;
@@ -180,11 +198,12 @@ export function painelCobrancas(box, opts) {
     if (a === 'copiarpix') return opts.toast(await copiar(c.pix.codigo) ? 'Pix copia e cola copiado.' : 'Não foi possível copiar.', 'ok');
     if (a === 'wa') { const tel = telefoneWa(opts.cliente && opts.cliente.contato); window.open(`https://wa.me/${tel}?text=${encodeURIComponent(mensagem(c, opts.cliente))}`, '_blank', 'noopener'); return; }
     if (a === 'qr') { st.qr.has(c.id) ? st.qr.delete(c.id) : st.qr.add(c.id); return render(); }
-    if (a === 'receber') { st.receber = c.id; return render(); }
-    if (a === 'receberx') { st.receber = null; return render(); }
+    if (a === 'receber') { st.receber = c.id; st.estornar = null; return render(); }
+    if (a === 'receberx') { st.receber = null; st.estornar = null; return render(); }
+    if (a === 'estornar') { st.estornar = c.id; st.receber = null; return render(); }
     let r;
     if (a === 'cancelar') {
-      if (!confirm(c.metodo === 'infinitepay' ? 'Cancelar esta cobrança? O link da InfinitePay continua existindo: avise o cliente para não usar. Se ele pagar mesmo assim, o pagamento entra normalmente.' : 'Cancelar esta cobrança Pix?')) return;
+      if (!confirm(c.metodo === 'infinitepay' ? 'Cancelar esta cobrança? O link da InfinitePay continua funcionando até vencer: avise o cliente para não usar. Se ele pagar mesmo assim, o pagamento entra normalmente.' : 'Cancelar esta cobrança Pix?')) return;
       r = await opts.api(url('cobranca-cancelar'), { method: 'POST', body: { id: c.id } });
       if (falhou(r)) return;
       opts.toast('Cobrança cancelada.');
@@ -199,6 +218,19 @@ export function painelCobrancas(box, opts) {
       if (falhou(r)) return;
       st.receber = null;
       opts.toast('Recebimento registrado.', 'ok');
+    } else if (a === 'estornarok') {
+      const data = li.querySelector('[data-rc="data"]').value, obs = li.querySelector('[data-rc="obs"]').value;
+      if (!data) return opts.toast('Informe a data do estorno.', 'err');
+      if (!confirm(`Confirmar que ${brl(c.valor)} já foi devolvido ao cliente em ${dBR(data)}? O valor sai do recebido. O status da venda não muda sozinho.`)) return;
+      r = await opts.api(url('cobranca-estorno'), { method: 'POST', body: { id: c.id, data, obs } });
+      if (falhou(r)) return;
+      st.estornar = null;
+      opts.toast('Estorno registrado.', 'ok');
+    } else if (a === 'desfazerestorno') {
+      if (!confirm('Desfazer este estorno? O valor volta a contar como recebido.')) return;
+      r = await opts.api(url('cobranca-estorno-desfazer'), { method: 'POST', body: { id: c.id } });
+      if (falhou(r)) return;
+      opts.toast('Estorno desfeito.');
     } else if (a === 'desfazer') {
       if (!confirm('Desfazer este recebimento? O status da venda não volta sozinho: ajuste se precisar.')) return;
       r = await opts.api(url('cobranca-desfazer'), { method: 'POST', body: { id: c.id } });

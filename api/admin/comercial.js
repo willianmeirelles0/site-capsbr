@@ -27,7 +27,10 @@
    POST ?r=cobrancas { vendaId, tipo, metodo, valor, descricao } → gera link InfinitePay ou Pix
    POST ?r=cobranca-cancelar { id } / ?r=cobranca-verificar { id }
    POST ?r=cobranca-recebida { id, data, obs } → registra o recebimento (Pix direto)
-   POST ?r=cobranca-desfazer { id }   → desfaz um recebimento registrado à mão */
+   POST ?r=cobranca-desfazer { id }   → desfaz um recebimento registrado à mão
+   POST ?r=cobranca-estorno { id, data, obs } → registra o estorno feito no app da InfinitePay (ou Pix devolvido)
+   POST ?r=cobranca-estorno-desfazer { id }  → desfaz um estorno registrado por engano
+   Cancelar ou devolver a venda cancela as cobranças em aberto dela. */
 import crypto from 'node:crypto';
 import { guarded, json } from '../_lib/auth.js';
 import { getCatalog } from '../_lib/catalog.js';
@@ -49,6 +52,7 @@ import {
   getCfgPagamentos, saveCfgPagamentos, pagamentosConfigurado, apiKeyConfigurada, PARCELAS_ASSUMIDAS, listCobrancas, cobrancasDaVenda,
   excluirCobrancasDaVenda, resumoPagamento, painelCobrancas, criarCobranca, cancelarCobranca, getCobranca, processarInfinitePay,
   registrarRecebimento, desfazerRecebimento, atualizarVenda, cobrancaView, baseUrl, ErroPagamento, SISTEMA, AUTOMATICO,
+  registrarEstorno, desfazerEstorno, encerrarCobrancasDaVenda,
 } from '../_lib/cobrancas.js';
 import {
   parseCsv, getPlanilhaCfg, configurarPlanilha, planilhaLigada, googleConfigurado, emailContaServico,
@@ -353,6 +357,10 @@ export const POST = guarded(async req => {
     if (res.error) return json({ error: res.error }, 409);
     await saveVenda(res.doc);
     await audit({ ator: ADMIN, acao: `venda.status.${res.doc.status}`, alvo: v.id, detalhe: res.doc.motivo && ['cancelado', 'devolvido'].includes(res.doc.status) ? res.doc.motivo : '' });
+    if (['cancelado', 'devolvido'].includes(res.doc.status)) {
+      const enc = await encerrarCobrancasDaVenda(v.id, ATOR_ADMIN, res.doc.status === 'cancelado' ? 'Venda cancelada' : 'Venda devolvida');
+      if (enc.canceladas) await audit({ ator: ADMIN, acao: 'cobranca.cancelar', alvo: `venda ${v.id}`, detalhe: `${enc.canceladas} em aberto, junto com a venda` });
+    }
     if (res.doc.status === 'faturado' && res.doc.datas.pagoIntegralEm) {
       // já estava pago por inteiro: quita na hora
       const auto = await atualizarVenda(v.id, { ator: AUTOMATICO, nota: 'Pagamento integral já recebido' });
@@ -384,16 +392,18 @@ export const POST = guarded(async req => {
     await audit({ ator: ADMIN, acao: 'cobranca.criar', alvo: `venda ${v.id}`, detalhe: `cobrança ${res.cob.id}, ${res.cob.tipo}, ${res.cob.metodo}` });
     return json({ cobranca: cobrancaView(res.cob, baseUrl(req), { interno: true }), aviso: res.aviso, ...(await painelCobrancas(v, baseUrl(req), { interno: true })) }, 201);
   }
-  if (['cobranca-cancelar', 'cobranca-verificar', 'cobranca-recebida', 'cobranca-desfazer'].includes(r)) {
+  if (['cobranca-cancelar', 'cobranca-verificar', 'cobranca-recebida', 'cobranca-desfazer', 'cobranca-estorno', 'cobranca-estorno-desfazer'].includes(r)) {
     const cob = await getCobranca(String(body.id || ''));
     if (!cob) return json({ error: 'Cobrança não encontrada.' }, 404);
     let res, acao = '';
     if (r === 'cobranca-cancelar') { res = await cancelarCobranca(cob, ATOR_ADMIN); acao = 'cobranca.cancelar'; }
     else if (r === 'cobranca-recebida') { res = await registrarRecebimento(cob, { data: body.data, obs: body.obs, ator: ATOR_ADMIN }); acao = 'cobranca.recebida'; }
     else if (r === 'cobranca-desfazer') { res = await desfazerRecebimento(cob); acao = 'cobranca.recebida.desfazer'; }
+    else if (r === 'cobranca-estorno') { res = await registrarEstorno(cob, { data: body.data, obs: body.obs, ator: ATOR_ADMIN }); acao = 'cobranca.estorno'; }
+    else if (r === 'cobranca-estorno-desfazer') { res = await desfazerEstorno(cob, { ator: ATOR_ADMIN }); acao = 'cobranca.estorno.desfazer'; }
     else {
       try { res = await processarInfinitePay(cob, {}, { origem: 'admin' }); } catch (err) { if (err instanceof ErroPagamento) return json({ error: err.message }, 502); throw err; }
-      if (res.estado === 'pago') await audit({ ator: SISTEMA, acao: 'cobranca.paga', alvo: `venda ${cob.vendaId}`, detalhe: `cobrança ${cob.id} (verificação do Admin)` });
+      if (res.estado === 'pago') await audit({ ator: SISTEMA, acao: 'cobranca.paga', alvo: `venda ${cob.vendaId}`, detalhe: `cobrança ${cob.id} (verificação do Admin)${res.aEstornar ? ', venda cancelada: estornar no app da InfinitePay' : ''}` });
       if (res.estado === 'divergente') await audit({ ator: SISTEMA, acao: 'cobranca.divergente', alvo: `venda ${cob.vendaId}`, resultado: 'bloqueada', detalhe: `cobrança ${cob.id}: valor pago diferente do cobrado` });
     }
     if (res.error) return json({ error: res.error }, res.status || 409);
@@ -483,7 +493,7 @@ export const DELETE = guarded(async req => {
     if (!v) return json({ error: 'Venda não encontrada.' }, 404);
     const pago = valorPagoDe(await getDadosComissao(v.vendedorId), `v:${v.id}`);
     if (!(v.status === 'rascunho' || (v.status === 'cancelado' && !pago))) return json({ error: 'Só dá para excluir rascunhos e vendas canceladas sem comissão paga. Cancele a venda antes.' }, 409);
-    if ((await cobrancasDaVenda(v.id)).some(c => c.status === 'pago')) return json({ error: 'Esta venda tem pagamento do cliente registrado. Ela fica guardada para conferência.' }, 409);
+    if ((await cobrancasDaVenda(v.id)).some(c => c.status === 'pago')) return json({ error: 'Esta venda tem pagamento do cliente que não foi estornado. Estorne no app da InfinitePay (ou devolva o Pix), use "Registrar estorno" no pagamento e depois exclua.' }, 409);
     await excluirCobrancasDaVenda(v.id);
     await deleteVenda(v.id);
     await audit({ ator: ADMIN, acao: 'venda.excluir', alvo: v.id, detalhe: v.status });
