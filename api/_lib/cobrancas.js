@@ -18,8 +18,12 @@
      não, fica marcada "pago integral" e vira "quitado" quando for faturada
      (ou na hora, se o Admin ligar essa opção em Pagamentos).
 
-   Taxas: todo link sai com assured_installments = 0, isto é, os juros do
-   parcelamento ficam sempre com o cliente. Não há opção para mudar isso. */
+   Taxas: todo link sai com options.assured_installments = 0, isto é, os
+   juros do parcelamento ficam sempre com o cliente, e com
+   options.single_payment = true (um pagamento por link). Não há opção para
+   mudar isso. As opções avançadas só valem com a chave da API
+   (INFINITEPAY_API_KEY, cabeçalho X-Api-Key); sem ela, o link InfinitePay
+   fica indisponível, para nunca sair um link com a taxa por conta da CapsBR. */
 import crypto from 'node:crypto';
 import { clean } from '../../admin/validate.js';
 import { kvGet, kvSet, kvDel, kvSadd, kvSrem, kvSmembers, kvIncr } from './store.js';
@@ -103,7 +107,8 @@ export async function saveCfgPagamentos(raw) {
 /* ---------- segredo e links ---------- */
 const segredo = () => process.env.PAGAMENTOS_SECRET || '';
 export const pagamentosConfigurado = () => segredo().length >= 32;
-export const apiKeyConfigurada = () => !!process.env.INFINITEPAY_API_KEY;
+export const apiKeyConfigurada = () => !!(process.env.INFINITEPAY_API_KEY || '').trim();
+const SEM_CHAVE = 'O link InfinitePay ainda não está liberado: falta a chave da API da InfinitePay na configuração da CapsBR.';
 export function tokenCobranca(id) {
   return crypto.createHmac('sha256', 'capsbr-cobranca:' + segredo()).update(String(id)).digest('base64url').slice(0, 32);
 }
@@ -199,6 +204,7 @@ export function novaCobranca({ venda, body = {}, cfg, cobrancas, ator, agora = n
   if (!metodo) return { error: 'Escolha a forma: link da InfinitePay ou Pix direto.', status: 422 };
   if (metodo === 'pix' && !cfg.pix.chave) return { error: 'O Pix direto ainda não foi configurado pela CapsBR.', status: 409 };
   if (metodo === 'infinitepay' && !cfg.handle) return { error: 'A InfiniteTag da CapsBR ainda não foi configurada.', status: 409 };
+  if (metodo === 'infinitepay' && !apiKeyConfigurada()) return { error: SEM_CHAVE, status: 409 };
   const doVenda = cobrancas.filter(c => c.vendaId === venda.id);
   if (doVenda.filter(c => c.status === 'pendente').length >= MAX_ABERTAS) return { error: `Esta venda já tem ${MAX_ABERTAS} cobranças em aberto. Cancele as que não valem mais.`, status: 409 };
   const resumo = resumoPagamento(venda, doVenda), sug = sugestoes(venda, resumo, cfg);
@@ -232,13 +238,14 @@ const httpsOk = s => { try { return new URL(s).protocol === 'https:'; } catch { 
 export const reciboOk = s => { try { const u = new URL(s); return u.protocol === 'https:' && (u.hostname === 'infinitepay.io' || u.hostname.endsWith('.infinitepay.io')); } catch { return false; } };
 function headersIP() {
   const h = { 'Content-Type': 'application/json', Accept: 'application/json' };
-  if (process.env.INFINITEPAY_API_KEY) h['X-Api-Key'] = process.env.INFINITEPAY_API_KEY;
+  if (apiKeyConfigurada()) h['X-Api-Key'] = process.env.INFINITEPAY_API_KEY.trim();
   return h;
 }
 const msgDe = data => clean((data && (data.message || data.error || (Array.isArray(data.errors) && data.errors.join(', ')))) || '', 160);
 
 /** cria o link de pagamento; devolve { url, slug } */
 export async function criarLinkInfinitePay(cob, venda, base, fetchImpl = fetch) {
+  if (!apiKeyConfigurada()) throw new ErroPagamento(SEM_CHAVE);
   const c = venda.cliente || {};
   const body = {
     handle: cob.handle,
@@ -246,7 +253,7 @@ export async function criarLinkInfinitePay(cob, venda, base, fetchImpl = fetch) 
     items: [{ quantity: 1, price: centavos(cob.valor), description: clean(`${cob.descricao} · Pedido CapsBR ${refPedido(venda.id)}`, 120) }],
     redirect_url: linkPublico(cob.id, base),
     webhook_url: urlWebhook(cob.id, base),
-    assured_installments: PARCELAS_ASSUMIDAS,
+    options: { assured_installments: PARCELAS_ASSUMIDAS, single_payment: true },
   };
   const customer = {};
   if (c.nome) customer.name = c.nome;
@@ -434,7 +441,7 @@ export async function painelCobrancas(venda, base, { interno = false } = {}) {
   const resumo = resumoPagamento(venda, cobs);
   return {
     resumo, sugestoes: sugestoes(venda, resumo, cfg), cobravel: COBRAVEL.includes(venda.status),
-    metodos: { infinitepay: !!cfg.handle && pagamentosConfigurado(), pix: !!cfg.pix.chave && pagamentosConfigurado() },
+    metodos: { infinitepay: !!cfg.handle && apiKeyConfigurada() && pagamentosConfigurado(), pix: !!cfg.pix.chave && pagamentosConfigurado() },
     configurado: pagamentosConfigurado(),
     cobrancas: cobs.slice().reverse().map(c => cobrancaView(c, base, { interno })),
   };

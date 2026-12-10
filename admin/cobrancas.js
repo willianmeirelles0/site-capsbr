@@ -146,7 +146,7 @@ export function painelCobrancas(box, opts) {
         <label class="field"><span>O que está sendo cobrado</span><input type="text" data-cf="descricao" maxlength="80" value="${esc(f.descricao)}" placeholder="Ex.: frete"></label>
       </div>` : ''}
       <div class="cob__tipos mt">
-        <label class="cob__op"><input type="radio" name="cobMet-${esc(opts.vendaId)}" value="infinitepay" ${f.metodo === 'infinitepay' ? 'checked' : ''} ${p.metodos.infinitepay ? '' : 'disabled'}><span><b>Link InfinitePay</b><small>Cartão em até 12x ou Pix. Confirma sozinho.</small></span></label>
+        <label class="cob__op"><input type="radio" name="cobMet-${esc(opts.vendaId)}" value="infinitepay" ${f.metodo === 'infinitepay' ? 'checked' : ''} ${p.metodos.infinitepay ? '' : 'disabled'}><span><b>Link InfinitePay</b><small>${p.metodos.infinitepay ? 'Cartão em até 12x ou Pix. Confirma sozinho.' : 'Ainda não liberado.'}</small></span></label>
         <label class="cob__op"><input type="radio" name="cobMet-${esc(opts.vendaId)}" value="pix" ${f.metodo === 'pix' ? 'checked' : ''} ${p.metodos.pix ? '' : 'disabled'}><span><b>Pix direto</b><small>${p.metodos.pix ? 'QR Code na conta da CapsBR. A CapsBR confirma.' : 'Ainda não configurado.'}</small></span></label>
       </div>
       <p class="hint">Os juros do parcelamento no cartão ficam sempre com o cliente.</p>

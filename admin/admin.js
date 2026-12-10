@@ -2081,8 +2081,9 @@ function renderPagamentosCfg() {
   f.elements.pixNome.value = c.pix.nome || '';
   f.elements.pixCidade.value = c.pix.cidade || '';
   f.elements.quitarAntesDeFaturar.checked = !!c.quitarAntesDeFaturar;
-  $('#pgAviso').innerHTML = d.configurado ? '' : '<p class="banner banner--warn">Falta a variável PAGAMENTOS_SECRET (32 caracteres ou mais) na Vercel. Sem ela, ninguém consegue gerar cobranças.</p>';
-  $('#pgStatus').innerHTML = `Segredo dos pagamentos: <b>${d.configurado ? 'configurado' : 'faltando'}</b> · Chave da API da InfinitePay: <b>${d.apiKey ? 'configurada' : 'não usada'}</b> · Avisos de pagamento chegam em <b>${esc(d.site)}/api/pagamento</b>`;
+  $('#pgAviso').innerHTML = (d.configurado ? '' : '<p class="banner banner--warn">Falta a variável PAGAMENTOS_SECRET (32 caracteres ou mais) na Vercel. Sem ela, ninguém consegue gerar cobranças.</p>')
+    + (d.apiKey ? '' : '<p class="banner banner--warn">Falta a variável INFINITEPAY_API_KEY na Vercel. Sem ela, o link InfinitePay fica bloqueado, porque só com a chave dá para travar o repasse das taxas ao cliente. O Pix direto continua funcionando.</p>');
+  $('#pgStatus').innerHTML = `Segredo dos pagamentos: <b>${d.configurado ? 'configurado' : 'faltando'}</b> · Chave da API da InfinitePay: <b>${d.apiKey ? 'configurada' : 'faltando (obrigatória para o link)'}</b> · Avisos de pagamento chegam em <b>${esc(d.site)}/api/pagamento</b>`;
 }
 $('#pgForm').addEventListener('submit', async e => {
   e.preventDefault();

@@ -141,7 +141,7 @@ test('preparação: admin, custos, vendedores e duas vendas enviadas', async () 
   total = p.resumo.total;
   assert.ok(total > 0);
   assert.equal(p.sugestoes.sinal, com.round2(total / 2));
-  assert.equal(p.metodos.infinitepay, true);
+  assert.equal(p.metodos.infinitepay, false, 'sem a chave da API, link bloqueado');
   assert.equal(p.metodos.pix, false, 'Pix direto desligado até configurar');
 });
 
@@ -158,6 +158,19 @@ test('configuração de pagamentos: só o Admin; Pix direto precisa de chave, no
 });
 
 let sinal;
+test('sem a chave da API, o link InfinitePay fica bloqueado (as taxas só travam com a chave)', async () => {
+  delete process.env.INFINITEPAY_API_KEY;
+  const antes = ip.links.length;
+  const p = await (await vget(venA, `/api/vendedor/app?r=cobrancas&venda=${idA}`)).json();
+  assert.equal(p.metodos.infinitepay, false);
+  const r = await vsend(venA, 'POST', '/api/vendedor/app?r=cobrancas', { vendaId: idA, tipo: 'sinal', metodo: 'infinitepay' });
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /chave da API/);
+  assert.equal(ip.links.length, antes, 'nada foi enviado à InfinitePay');
+  process.env.INFINITEPAY_API_KEY = 'chave-falsa-de-teste';
+  assert.equal((await (await vget(venA, `/api/vendedor/app?r=cobrancas&venda=${idA}`)).json()).metodos.infinitepay, true);
+});
+
 test('link InfinitePay: valor em centavos, taxas sempre com o cliente, order_nsu, aviso e retorno com token', async () => {
   assert.equal((await vsend(venB, 'POST', '/api/vendedor/app?r=cobrancas', { vendaId: idA, tipo: 'sinal', metodo: 'infinitepay' })).status, 404, 'outro vendedor não cobra venda alheia');
   assert.equal((await vget(venB, `/api/vendedor/app?r=cobrancas&venda=${idA}`)).status, 404);
@@ -170,14 +183,16 @@ test('link InfinitePay: valor em centavos, taxas sempre com o cliente, order_nsu
   const enviado = ip.links.at(-1).body;
   assert.equal(enviado.handle, 'capsbr-nutraceuticos');
   assert.equal(enviado.order_nsu, sinal.id);
-  assert.equal(enviado.assured_installments, 0);
+  assert.deepEqual(enviado.options, { assured_installments: 0, single_payment: true }, 'taxas repassadas em todas as parcelas, um pagamento por link');
+  assert.equal(enviado.assured_installments, undefined, 'a opção vai dentro de options');
   assert.equal(enviado.items[0].price, Math.round(sinal.valor * 100));
   assert.equal(enviado.items[0].quantity, 1);
   assert.match(enviado.redirect_url, /^http:\/\/localhost\/pagamento\.html\?c=[0-9a-f]+&t=/);
   assert.equal(qs(enviado.webhook_url).c, sinal.id);
   assert.equal(enviado.customer.email, 'cliente@exemplo.com');
   assert.equal(JSON.stringify(enviado).includes('529'), false, 'CPF não vai para a InfinitePay');
-  assert.equal(ip.links.at(-1).headers['X-Api-Key'], undefined, 'sem chave configurada, sem cabeçalho');
+  assert.equal(ip.links.at(-1).headers['X-Api-Key'], 'chave-falsa-de-teste', 'a chave vai no cabeçalho X-Api-Key');
+  assert.equal(JSON.stringify(out).includes('chave-falsa-de-teste'), false, 'a chave nunca volta na resposta');
   assert.doesNotMatch(JSON.stringify(out), PROIBIDO);
 });
 
