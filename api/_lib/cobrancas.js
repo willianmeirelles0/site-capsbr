@@ -35,7 +35,15 @@
      app da InfinitePay (ou devolvendo o Pix) e depois o Admin usa
      "Registrar estorno", que tira o valor do recebido;
    - pagamento que chega com a venda cancelada é registrado, não muda o status
-     da venda e fica marcado "a estornar" para o Admin. */
+     da venda e fica marcado "a estornar" para o Admin.
+
+   Estorno detectado pela InfinitePay: a mesma consulta (payment_check, pelo
+   NSU da venda) é refeita nos pagamentos já confirmados, pelo botão
+   "Consultar na InfinitePay" (Admin) e uma vez por dia (cron), nos últimos
+   ESTORNO_JANELA_DIAS dias. Se ela responder que não está mais pago, ou com
+   uma situação de cancelado/estornado, o estorno é registrado sozinho
+   (por "InfinitePay"). O Admin pode desfazer; aí a detecção automática
+   deixa aquela cobrança de lado. */
 import crypto from 'node:crypto';
 import { clean } from '../../admin/validate.js';
 import { kvGet, kvSet, kvDel, kvSadd, kvSrem, kvSmembers, kvIncr } from './store.js';
@@ -293,8 +301,8 @@ export async function criarLinkInfinitePay(cob, venda, base, fetchImpl = fetch) 
   return { url, slug: String(data.slug || data.invoice_slug || '').slice(0, 80) };
 }
 
-/** pergunta à InfinitePay se o pagamento foi feito */
-export async function consultarInfinitePay(cob, { transactionNsu, slug }, fetchImpl = fetch) {
+/** pergunta à InfinitePay como está o pagamento; devolve { http, data } */
+async function consultaCrua(cob, { transactionNsu, slug }, fetchImpl = fetch) {
   let res;
   try {
     res = await fetchImpl(`${API_INFINITEPAY}/payment_check`, {
@@ -304,7 +312,82 @@ export async function consultarInfinitePay(cob, { transactionNsu, slug }, fetchI
   } catch { throw new ErroPagamento('Não foi possível falar com a InfinitePay agora.'); }
   let data = {}; try { data = await res.json(); } catch { }
   if (res.status >= 500) throw new ErroPagamento(`A InfinitePay está fora do ar (HTTP ${res.status}).`);
-  return data || {};
+  return { http: res.status, data: data && typeof data === 'object' ? data : {} };
+}
+/** pergunta à InfinitePay se o pagamento foi feito */
+export async function consultarInfinitePay(cob, ref, fetchImpl = fetch) {
+  return (await consultaCrua(cob, ref, fetchImpl)).data;
+}
+
+/* ---------- estorno detectado pela InfinitePay ---------- */
+export const ESTORNO_JANELA_DIAS = 120;
+const SITUACAO_ESTORNO = /cancel|estorn|refund|revers|chargeback|devolv|void/i;
+/**
+ * Lê a resposta do payment_check de um pagamento já confirmado.
+ * conclusao: 'pago' | 'estornado' | 'indefinido'. campos: só valores simples, para o Admin conferir.
+ */
+export function lerConsultaEstorno(http, data = {}) {
+  const campos = {};
+  for (const [k, v] of Object.entries(data || {}).slice(0, 20)) {
+    if (!/^[A-Za-z0-9_]{1,40}$/.test(k)) continue;
+    if (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) campos[k] = v;
+    else if (typeof v === 'string') campos[k] = clean(v, 60);
+  }
+  const situacoes = Object.entries(campos).filter(([k, v]) => typeof v === 'string' && /status|state|situa/i.test(k)).map(([, v]) => v);
+  let conclusao = 'indefinido';
+  if (http >= 200 && http < 300 && data.success !== false) {
+    if (situacoes.some(t => SITUACAO_ESTORNO.test(t)) || [data.refunded, data.canceled, data.cancelled].includes(true) || data.paid === false) conclusao = 'estornado';
+    else if (data.paid === true) conclusao = 'pago';
+  }
+  return { conclusao, campos };
+}
+
+/**
+ * Consulta um pagamento já confirmado (ou estornado) para ver se foi estornado.
+ * Devolve { cob, estado, conclusao, campos }. estado: 'estorno_detectado' | 'segue_pago' |
+ * 'estornada_segue_paga' | 'confirmado' | 'indefinido' | 'sem_aviso' | 'limite' | 'ocupada' | 'ignorado'.
+ */
+export async function verificarEstorno(cob, { fetchImpl = fetch, origem = 'admin', automatico = false } = {}) {
+  if (!cob || cob.metodo !== 'infinitepay' || !FEITA.includes(cob.status)) return { cob, estado: 'ignorado' };
+  const ip0 = cob.infinitepay || {};
+  if (!ip0.transactionNsu || !ip0.slug) return { cob, estado: 'sem_aviso' };
+  const n = await kvIncr(`capsbr:cobranca:${cob.id}:consultas`, 600);
+  if (n > 30) return { cob, estado: 'limite' };
+  const r = await comTrava(cob.id, async () => {
+    const atual = await getCobranca(cob.id);
+    if (!atual || !FEITA.includes(atual.status)) return { cob: atual || cob, estado: 'ignorado' };
+    const { http, data } = await consultaCrua(atual, { transactionNsu: ip0.transactionNsu, slug: ip0.slug }, fetchImpl);
+    const { conclusao, campos } = lerConsultaEstorno(http, data);
+    const agora = new Date().toISOString();
+    let out = { ...atual, ultimaConsulta: { em: agora, origem, http, conclusao, campos } };
+    let estado = conclusao === 'indefinido' ? 'indefinido' : 'segue_pago';
+    if (atual.status === 'pago' && conclusao === 'estornado' && !(automatico && atual.estornoIgnorado)) {
+      out = { ...out, status: 'estornada', estorno: { data: hojeSP() < (atual.pagoData || '') ? atual.pagoData : hojeSP(), em: agora, por: { ...SISTEMA }, obs: 'Detectado na consulta à InfinitePay', automatico: true } };
+      estado = 'estorno_detectado';
+    } else if (atual.status === 'estornada') estado = conclusao === 'pago' ? 'estornada_segue_paga' : conclusao === 'estornado' ? 'confirmado' : 'indefinido';
+    await saveCobranca(out);
+    if (estado === 'estorno_detectado') await revisarPagoIntegral(out.vendaId);
+    return { cob: out, estado, conclusao, campos };
+  });
+  return r.ocupada ? { cob, estado: 'ocupada' } : r;
+}
+
+/** cron: confere estornos dos pagamentos pela InfinitePay dos últimos dias (os mais antigos sem consulta primeiro) */
+export async function verificarEstornosDoDia({ fetchImpl = fetch, limite = 40, hoje = hojeSP() } = {}) {
+  const desde = new Date(Date.parse(hoje + 'T12:00:00Z') - ESTORNO_JANELA_DIAS * 864e5).toISOString().slice(0, 10);
+  const alvo = (await listCobrancas())
+    .filter(c => c.metodo === 'infinitepay' && c.status === 'pago' && !c.estornoIgnorado && (c.pagoData || '') >= desde && c.infinitepay && c.infinitepay.transactionNsu && c.infinitepay.slug)
+    .sort((a, b) => ((a.ultimaConsulta && a.ultimaConsulta.em) || '').localeCompare((b.ultimaConsulta && b.ultimaConsulta.em) || ''))
+    .slice(0, limite);
+  const out = { consultadas: 0, estornos: [], erros: 0 };
+  for (const c of alvo) {
+    try {
+      const r = await verificarEstorno(c, { fetchImpl, origem: 'automatica', automatico: true });
+      out.consultadas++;
+      if (r.estado === 'estorno_detectado') out.estornos.push(r.cob);
+    } catch (err) { if (err instanceof ErroPagamento) out.erros++; else throw err; }
+  }
+  return out;
 }
 
 /** decide a partir da resposta do payment_check */
@@ -427,6 +510,7 @@ export async function desfazerEstorno(cob, { ator }) {
     const atual = await getCobranca(cob.id);
     if (!atual || atual.status !== 'estornada') return { error: 'Esta cobrança não está estornada.', status: 409 };
     const out = { ...atual, status: 'pago' };
+    if (atual.estorno && atual.estorno.automatico) out.estornoIgnorado = true;
     delete out.estorno;
     await saveCobranca(out);
     const venda = await atualizarVenda(out.vendaId, { data: out.pagoData, ator, nota: 'Estorno desfeito pela CapsBR' });
@@ -519,7 +603,9 @@ export function cobrancaView(c, base, { interno = false } = {}) {
     out.obs = c.obs || '';
     if (c.divergencia) out.divergencia = c.divergencia;
     if (c.canceladaPor) out.canceladaPor = c.canceladaPor.nome;
-    if (c.estorno) { out.estornadoPor = c.estorno.por.nome; out.estornoObs = c.estorno.obs || ''; }
+    if (c.estorno) { out.estornadoPor = c.estorno.por.nome; out.estornoObs = c.estorno.obs || ''; out.estornoAutomatico = !!c.estorno.automatico; }
+    if (c.ultimaConsulta) out.ultimaConsulta = c.ultimaConsulta;
+    if (c.estornoIgnorado) out.estornoIgnorado = true;
   }
   return out;
 }

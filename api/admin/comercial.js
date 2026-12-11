@@ -30,6 +30,8 @@
    POST ?r=cobranca-desfazer { id }   → desfaz um recebimento registrado à mão
    POST ?r=cobranca-estorno { id, data, obs } → registra o estorno feito no app da InfinitePay (ou Pix devolvido)
    POST ?r=cobranca-estorno-desfazer { id }  → desfaz um estorno registrado por engano
+   POST ?r=cobranca-consultar { id }  → consulta na InfinitePay um pagamento já confirmado (detecta estorno)
+   O cron diário também confere os estornos dos pagamentos pela InfinitePay.
    Cancelar ou devolver a venda cancela as cobranças em aberto dela. */
 import crypto from 'node:crypto';
 import { guarded, json } from '../_lib/auth.js';
@@ -52,7 +54,7 @@ import {
   getCfgPagamentos, saveCfgPagamentos, pagamentosConfigurado, apiKeyConfigurada, PARCELAS_ASSUMIDAS, listCobrancas, cobrancasDaVenda,
   excluirCobrancasDaVenda, resumoPagamento, painelCobrancas, criarCobranca, cancelarCobranca, getCobranca, processarInfinitePay,
   registrarRecebimento, desfazerRecebimento, atualizarVenda, cobrancaView, baseUrl, ErroPagamento, SISTEMA, AUTOMATICO,
-  registrarEstorno, desfazerEstorno, encerrarCobrancasDaVenda,
+  registrarEstorno, desfazerEstorno, encerrarCobrancasDaVenda, verificarEstorno, verificarEstornosDoDia,
 } from '../_lib/cobrancas.js';
 import {
   parseCsv, getPlanilhaCfg, configurarPlanilha, planilhaLigada, googleConfigurado, emailContaServico,
@@ -97,17 +99,31 @@ async function cron(req) {
   const segredo = process.env.CRON_SECRET || '';
   if (segredo.length < 16) return json({ error: 'CRON_SECRET não configurado.' }, 503);
   if (!crypto.timingSafeEqual(hash(req.headers.get('authorization') || ''), hash(`Bearer ${segredo}`))) return json({ error: 'Não autorizado.' }, 401);
+  const estornos = await cronEstornos();
   const cfg = await getPlanilhaCfg();
-  if (!planilhaLigada(cfg) || !cfg.auto) return json({ ok: true, feito: 'nada: planilha desligada ou sem sincronização automática' });
+  if (!planilhaLigada(cfg) || !cfg.auto) return json({ ok: true, estornos, feito: 'nada na planilha: desligada ou sem sincronização automática' });
   try {
     const r = await sincronizar({ aplicar: true, origem: 'automatica' });
     await audit({ ator: { tipo: 'sistema', id: 'cron', nome: 'Sincronização automática' }, acao: 'custos.sincronizar', resultado: r.aplicado ? 'ok' : 'bloqueada',
       alvo: `${r.resumo.alteradas} alteradas, ${r.resumo.novas} novas, ${r.resumo.removidas} removidas`, detalhe: r.bloqueada || '' });
-    return json({ ok: true, aplicado: r.aplicado, resumo: r.resumo });
+    return json({ ok: true, estornos, aplicado: r.aplicado, resumo: r.resumo });
   } catch (err) {
     await audit({ ator: { tipo: 'sistema', id: 'cron', nome: 'Sincronização automática' }, acao: 'custos.sincronizar', resultado: 'erro', detalhe: err instanceof ErroPlanilha ? err.message : 'erro interno' });
     if (err instanceof ErroPlanilha) return json({ ok: false, error: err.message }, 200);
     throw err;
+  }
+}
+
+/** parte do cron: estornos feitos no app da InfinitePay */
+async function cronEstornos() {
+  if (!pagamentosConfigurado()) return { consultadas: 0 };
+  try {
+    const r = await verificarEstornosDoDia();
+    for (const c of r.estornos) await audit({ ator: SISTEMA, acao: 'cobranca.estorno', alvo: `venda ${c.vendaId}`, detalhe: `cobrança ${c.id}: estorno detectado na consulta diária à InfinitePay` });
+    return { consultadas: r.consultadas, estornos: r.estornos.length, erros: r.erros };
+  } catch (err) {
+    console.error('[cron estornos]', err.message);
+    return { erro: true };
   }
 }
 
@@ -392,7 +408,7 @@ export const POST = guarded(async req => {
     await audit({ ator: ADMIN, acao: 'cobranca.criar', alvo: `venda ${v.id}`, detalhe: `cobrança ${res.cob.id}, ${res.cob.tipo}, ${res.cob.metodo}` });
     return json({ cobranca: cobrancaView(res.cob, baseUrl(req), { interno: true }), aviso: res.aviso, ...(await painelCobrancas(v, baseUrl(req), { interno: true })) }, 201);
   }
-  if (['cobranca-cancelar', 'cobranca-verificar', 'cobranca-recebida', 'cobranca-desfazer', 'cobranca-estorno', 'cobranca-estorno-desfazer'].includes(r)) {
+  if (['cobranca-cancelar', 'cobranca-verificar', 'cobranca-recebida', 'cobranca-desfazer', 'cobranca-estorno', 'cobranca-estorno-desfazer', 'cobranca-consultar'].includes(r)) {
     const cob = await getCobranca(String(body.id || ''));
     if (!cob) return json({ error: 'Cobrança não encontrada.' }, 404);
     let res, acao = '';
@@ -401,6 +417,11 @@ export const POST = guarded(async req => {
     else if (r === 'cobranca-desfazer') { res = await desfazerRecebimento(cob); acao = 'cobranca.recebida.desfazer'; }
     else if (r === 'cobranca-estorno') { res = await registrarEstorno(cob, { data: body.data, obs: body.obs, ator: ATOR_ADMIN }); acao = 'cobranca.estorno'; }
     else if (r === 'cobranca-estorno-desfazer') { res = await desfazerEstorno(cob, { ator: ATOR_ADMIN }); acao = 'cobranca.estorno.desfazer'; }
+    else if (r === 'cobranca-consultar') {
+      try { res = await verificarEstorno(cob, { origem: 'admin' }); } catch (err) { if (err instanceof ErroPagamento) return json({ error: err.message }, 502); throw err; }
+      if (res.estado === 'ignorado' || res.estado === 'sem_aviso') return json({ error: 'Só dá para consultar pagamentos confirmados pela InfinitePay.' }, 409);
+      if (res.estado === 'estorno_detectado') await audit({ ator: SISTEMA, acao: 'cobranca.estorno', alvo: `venda ${cob.vendaId}`, detalhe: `cobrança ${cob.id}: estorno detectado na consulta do Admin` });
+    }
     else {
       try { res = await processarInfinitePay(cob, {}, { origem: 'admin' }); } catch (err) { if (err instanceof ErroPagamento) return json({ error: err.message }, 502); throw err; }
       if (res.estado === 'pago') await audit({ ator: SISTEMA, acao: 'cobranca.paga', alvo: `venda ${cob.vendaId}`, detalhe: `cobrança ${cob.id} (verificação do Admin)${res.aEstornar ? ', venda cancelada: estornar no app da InfinitePay' : ''}` });
@@ -409,7 +430,7 @@ export const POST = guarded(async req => {
     if (res.error) return json({ error: res.error }, res.status || 409);
     if (acao) await audit({ ator: ADMIN, acao, alvo: `venda ${cob.vendaId}`, detalhe: `cobrança ${cob.id}${res.venda && res.venda.passos && res.venda.passos.length ? `, venda: ${res.venda.passos.join(', ')}` : ''}` });
     const v = await getVenda(cob.vendaId);
-    return json({ estado: res.estado || 'ok', ...(v ? await painelCobrancas(v, baseUrl(req), { interno: true }) : {}), venda: v ? await vendaAdminDe(v.id) : null });
+    return json({ estado: res.estado || 'ok', ...(res.conclusao ? { consulta: { conclusao: res.conclusao, campos: res.campos } } : {}), ...(v ? await painelCobrancas(v, baseUrl(req), { interno: true }) : {}), venda: v ? await vendaAdminDe(v.id) : null });
   }
   if (r === 'lgpd-anonimizar') {
     const v = await getVenda(String(body.vendaId || ''));

@@ -422,3 +422,81 @@ test('vencimento: link vencido sai do "em aberto", libera o saldo e ainda confir
   assert.equal((await cb.getCobranca(c2.id)).status, 'cancelada');
   assert.equal((await cb.getCobranca(c2.id)).canceladaPor.tipo, 'vendedor');
 });
+
+/* ---------- 5. estorno detectado pela InfinitePay ---------- */
+test('leitura da consulta: pago, estornado ou sem conclusão', () => {
+  assert.equal(cb.lerConsultaEstorno(200, { success: true, paid: true, amount: 100 }).conclusao, 'pago');
+  assert.equal(cb.lerConsultaEstorno(200, { success: true, paid: false }).conclusao, 'estornado');
+  assert.equal(cb.lerConsultaEstorno(200, { success: true, paid: true, status: 'refunded' }).conclusao, 'estornado');
+  assert.equal(cb.lerConsultaEstorno(200, { success: true, paid: true, situation: 'Cancelada' }).conclusao, 'estornado');
+  assert.equal(cb.lerConsultaEstorno(200, { success: false, paid: false }).conclusao, 'indefinido', 'erro da consulta não vira estorno');
+  assert.equal(cb.lerConsultaEstorno(404, { paid: false }).conclusao, 'indefinido');
+  assert.equal(cb.lerConsultaEstorno(200, {}).conclusao, 'indefinido');
+  const { campos } = cb.lerConsultaEstorno(200, { paid: true, amount: 100, x: { y: 1 }, 'bad key': 1, status: 'a'.repeat(200) });
+  assert.deepEqual(Object.keys(campos).sort(), ['amount', 'paid', 'status']);
+  assert.equal(campos.status.length <= 60, true);
+});
+
+test('"Consultar na InfinitePay" e consulta diária: estorno feito no app é registrado sozinho', async () => {
+  const pagarLink = async nome => {
+    const id = await novaVenda(nome);
+    const link = (await (await vsend(venA, 'POST', '/api/vendedor/app?r=cobrancas', { vendaId: id, tipo: 'sinal', metodo: 'infinitepay' })).json()).cobranca;
+    ip.resposta = { success: true, paid: true, amount: Math.round(link.valor * 100), paid_amount: Math.round(link.valor * 100) + 5 };
+    assert.equal((await (await webhook(link.id, cb.tokenCobranca(link.id), { order_nsu: link.id, transaction_nsu: 'tx-' + link.id, invoice_slug: 'sl-' + link.id })).json()).estado, 'pago');
+    return { id, link };
+  };
+  const { id, link } = await pagarLink('Cliente Estorno App');
+
+  // ainda pago na InfinitePay
+  let r = await (await asend('POST', '/api/admin/comercial?r=cobranca-consultar', { id: link.id })).json();
+  assert.equal(r.estado, 'segue_pago');
+  assert.equal(r.consulta.conclusao, 'pago');
+  let c = r.cobrancas.find(x => x.id === link.id);
+  assert.equal(c.status, 'pago');
+  assert.equal(c.ultimaConsulta.conclusao, 'pago');
+  assert.equal(ip.checks.at(-1).transaction_nsu, 'tx-' + link.id, 'consulta pelo NSU da venda');
+  assert.equal((await vsend(venA, 'POST', '/api/vendedor/app?r=cobranca-consultar', { id: link.id })).status, 404, 'vendedor não consulta');
+  const vv = (await (await vget(venA, `/api/vendedor/app?r=cobrancas&venda=${id}`)).json()).cobrancas[0];
+  assert.equal(vv.ultimaConsulta, undefined, 'vendedor não vê a consulta');
+
+  // cancelada no app: a consulta detecta e registra o estorno
+  ip.resposta = { success: true, paid: false, amount: Math.round(link.valor * 100), paid_amount: 0 };
+  r = await (await asend('POST', '/api/admin/comercial?r=cobranca-consultar', { id: link.id })).json();
+  assert.equal(r.estado, 'estorno_detectado');
+  c = r.cobrancas.find(x => x.id === link.id);
+  assert.equal(c.status, 'estornada');
+  assert.equal(c.estornadoPor, 'InfinitePay');
+  assert.equal(c.estornoAutomatico, true);
+  assert.equal(c.estornoData, cm.hojeSP());
+  assert.equal(r.resumo.recebido, 0);
+  assert.equal(r.venda.status, 'sinal_pago', 'o status da venda não volta sozinho');
+  const log = (await audit.listAudit({ q: 'cobranca.estorno' })).itens.filter(e => /estorno detectado/.test(e.detalhe || ''));
+  assert.equal(log.length, 1);
+  assert.equal(log[0].ator.tipo, 'sistema');
+  assert.equal(`${log[0].alvo} ${log[0].detalhe}`.includes(link.valor.toFixed(2)), false, 'sem valores no log');
+
+  // consultar de novo confirma; desfazer tira da consulta automática
+  assert.equal((await (await asend('POST', '/api/admin/comercial?r=cobranca-consultar', { id: link.id })).json()).estado, 'confirmado');
+  r = await (await asend('POST', '/api/admin/comercial?r=cobranca-estorno-desfazer', { id: link.id })).json();
+  assert.equal(r.cobrancas.find(x => x.id === link.id).status, 'pago');
+  assert.equal((await cb.getCobranca(link.id)).estornoIgnorado, true);
+
+  // consulta diária (cron): pega a outra venda estornada no app e deixa de lado a desfeita
+  const outra = await pagarLink('Cliente Estorno Cron');
+  ip.resposta = { success: true, paid: false };
+  process.env.CRON_SECRET = 'segredo-do-cron-de-teste';
+  assert.equal((await aCom.GET(req('GET', '/api/admin/comercial?r=cron', { headers: { authorization: 'Bearer errado' } }))).status, 401);
+  const cr = await (await aCom.GET(req('GET', '/api/admin/comercial?r=cron', { headers: { authorization: 'Bearer segredo-do-cron-de-teste' } }))).json();
+  assert.equal(cr.ok, true);
+  assert.ok(cr.estornos.estornos >= 1);
+  assert.equal((await cb.getCobranca(outra.link.id)).status, 'estornada');
+  assert.equal((await cb.getCobranca(outra.link.id)).ultimaConsulta.origem, 'automatica');
+  assert.equal((await cb.getCobranca(link.id)).status, 'pago', 'estorno desfeito pelo Admin não volta sozinho');
+
+  // falha da InfinitePay não vira estorno
+  const terceira = await pagarLink('Cliente Sem Resposta');
+  ip.resposta = { success: false, message: 'not found' };
+  r = await (await asend('POST', '/api/admin/comercial?r=cobranca-consultar', { id: terceira.link.id })).json();
+  assert.equal(r.estado, 'indefinido');
+  assert.equal((await cb.getCobranca(terceira.link.id)).status, 'pago');
+});
