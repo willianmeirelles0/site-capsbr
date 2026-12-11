@@ -128,7 +128,7 @@ export function painelCobrancas(box, opts) {
         <div class="field field--btn"><button type="button" class="btn btn--sm btn--primary" data-c="receberok">Confirmar recebimento</button></div>
         <div class="field field--btn"><button type="button" class="btn btn--sm btn--ghost" data-c="receberx">Voltar</button></div>
       </div>` : st.estornar === c.id ? `<div class="cob__receber">
-        <p class="hint cob__full">Primeiro faça o estorno no app da InfinitePay${c.metodo === 'pix' ? ' (ou devolva o Pix pelo banco)' : ''}. Aqui você só registra que ele foi feito.</p>
+        <p class="hint cob__full">Primeiro faça o estorno no app da InfinitePay${c.metodo === 'pix' ? ' (ou devolva o Pix pelo banco)' : ''}. Aqui você só registra que ele foi feito. Use o dia em que pediu o estorno${c.pagoData && c.pagoData < hoje() ? `, entre ${dBR(c.pagoData)} e hoje` : ' (hoje)'}, mesmo que o dinheiro volte ao cliente depois.</p>
         <label class="field"><span>Data do estorno</span><input type="date" data-rc="data" value="${hoje()}" min="${esc(c.pagoData || '')}" max="${hoje()}"></label>
         <label class="field"><span>Observação <i class="opt">opcional</i></span><input type="text" data-rc="obs" maxlength="200" placeholder="Ex.: estornado no app em 10/12"></label>
         <div class="field field--btn"><button type="button" class="btn btn--sm btn--primary" data-c="estornarok">Confirmar estorno</button></div>
@@ -221,6 +221,8 @@ export function painelCobrancas(box, opts) {
     } else if (a === 'estornarok') {
       const data = li.querySelector('[data-rc="data"]').value, obs = li.querySelector('[data-rc="obs"]').value;
       if (!data) return opts.toast('Informe a data do estorno.', 'err');
+      if (data > hoje()) return opts.toast(`A data do estorno não pode ser depois de hoje (${dBR(hoje())}). Use o dia em que você pediu o estorno no app.`, 'err');
+      if (c.pagoData && data < c.pagoData) return opts.toast(`O estorno não pode ser antes do pagamento (${dBR(c.pagoData)}).`, 'err');
       if (!confirm(`Confirmar que ${brl(c.valor)} já foi devolvido ao cliente em ${dBR(data)}? O valor sai do recebido. O status da venda não muda sozinho.`)) return;
       r = await opts.api(url('cobranca-estorno'), { method: 'POST', body: { id: c.id, data, obs } });
       if (falhou(r)) return;

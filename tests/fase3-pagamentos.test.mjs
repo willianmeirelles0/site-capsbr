@@ -243,6 +243,7 @@ test('pagamento real: confirma pela consulta, muda para sinal pago e aviso repet
   const st = await (await pag.GET(req('GET', `/api/pagamento?r=status&c=${sinal.id}&t=${t}`))).json();
   assert.equal(st.status, 'pago');
   assert.equal(st.recibo, 'https://recibo.infinitepay.io/abc');
+  assert.equal(st.whatsapp, '5554997090147', 'pago: WhatsApp público da CapsBR para o cliente avisar');
   assert.doesNotMatch(JSON.stringify(st), /Marca Boa|cliente@exemplo|529\.982|vendedor/i, 'página pública sem dados do cliente');
   const log = await audit.listAudit({ q: 'cobranca.paga' });
   assert.equal(log.itens.length, 1);
@@ -273,6 +274,7 @@ test('Pix direto do saldo: código válido, página pública, Admin registra e q
   const pub = await (await pag.GET(req('GET', `/api/pagamento?r=status&${new URL(saldo.link).search.slice(1)}`))).json();
   assert.equal(pub.pix.codigo, saldo.pix.codigo);
   assert.equal(pub.status, 'pendente');
+  assert.equal(pub.whatsapp, undefined, 'em aberto: sem botão de aviso');
   assert.equal((await vsend(venA, 'POST', '/api/vendedor/app?r=cobrancas', { vendaId: idA, tipo: 'saldo', metodo: 'pix' })).status, 409, 'saldo já está cobrado');
 
   assert.equal((await asend('POST', '/api/admin/comercial?r=cobranca-recebida', { id: saldo.id, data: '2099-01-01' })).status, 422);
@@ -357,7 +359,9 @@ test('cancelar a venda cancela as cobranças em aberto; pagamento que chega depo
   assert.match((await del.json()).error, /Registrar estorno/);
 
   // Admin registra o estorno
-  assert.equal((await asend('POST', '/api/admin/comercial?r=cobranca-estorno', { id: link.id, data: '2099-01-01' })).status, 422);
+  const fut = await asend('POST', '/api/admin/comercial?r=cobranca-estorno', { id: link.id, data: '2099-01-01' });
+  assert.equal(fut.status, 422);
+  assert.match((await fut.json()).error, /depois de hoje \(\d{2}\/\d{2}\/\d{4}\)/);
   assert.equal((await asend('POST', '/api/admin/comercial?r=cobranca-estorno', { id: pix.id, data: cm.hojeSP() })).status, 409, 'só cobrança paga');
   let e = await (await asend('POST', '/api/admin/comercial?r=cobranca-estorno', { id: link.id, data: cm.hojeSP(), obs: 'estornado no app' })).json();
   assert.equal(e.resumo.recebido, 0);

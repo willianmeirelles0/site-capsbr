@@ -7,10 +7,12 @@
           (payment_check); o corpo do aviso nunca é tomado como prova de pagamento.
 
    O token t é um HMAC do id da cobrança com PAGAMENTOS_SECRET: sem ele, nada
-   é mostrado nem consultado. Nenhuma resposta traz dados do cliente. */
+   é mostrado nem consultado. Nenhuma resposta traz dados do cliente; quando
+   pago, vai junto o WhatsApp público da CapsBR (o mesmo do site). */
 import { json } from './_lib/auth.js';
 import { storeKind } from './_lib/store.js';
 import { audit } from './_lib/audit.js';
+import { getCatalog } from './_lib/catalog.js';
 import {
   getCobranca, tokenValido, pagamentosConfigurado, processarInfinitePay, refPedido, reciboOk, ErroPagamento, SISTEMA, expirada,
 } from './_lib/cobrancas.js';
@@ -38,6 +40,15 @@ function publico(cob, extra = {}) {
   if (out.status === 'pago' && recibo && reciboOk(recibo)) out.recibo = recibo;
   return { ...out, ...extra };
 }
+/** WhatsApp público da CapsBR (o mesmo do site), para o cliente avisar que pagou */
+async function comWhatsapp(out) {
+  if (out.status !== 'pago') return out;
+  try {
+    const wa = String(((await getCatalog()).catalog.site || {}).whatsapp || '').replace(/\D/g, '');
+    if (/^\d{10,15}$/.test(wa)) out.whatsapp = wa;
+  } catch { }
+  return out;
+}
 
 async function registrar(res, origem) {
   if (res.estado === 'pago') await audit({ ator: SISTEMA, acao: 'cobranca.paga', alvo: `venda ${res.cob.vendaId}`, detalhe: `cobrança ${res.cob.id} (${origem})${res.venda && res.venda.passos.length ? `, venda: ${res.venda.passos.join(', ')}` : ''}${res.aEstornar ? ', venda cancelada: estornar no app da InfinitePay' : ''}` });
@@ -54,13 +65,13 @@ export async function GET(req) {
       try {
         const res = await processarInfinitePay(cob, { transactionNsu: tx, slug, receiptUrl: sp.get('receipt_url') }, { origem: 'retorno' });
         await registrar(res, 'retorno do cliente');
-        return json(publico(res.cob || cob, { confirmando: res.estado !== 'pago' && res.estado !== 'ja_pago' }));
+        return json(await comWhatsapp(publico(res.cob || cob, { confirmando: res.estado !== 'pago' && res.estado !== 'ja_pago' })));
       } catch (err) {
         if (!(err instanceof ErroPagamento)) throw err;
         return json(publico(cob, { confirmando: true }));
       }
     }
-    return json(publico(cob));
+    return json(await comWhatsapp(publico(cob)));
   } catch (err) {
     console.error('[pagamento]', err.message);
     return json({ error: 'Erro interno. Tente de novo.' }, 500);

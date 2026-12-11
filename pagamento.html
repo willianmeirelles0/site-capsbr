@@ -30,6 +30,8 @@
   .btn:hover{background:var(--teal-2)}
   .btn--ghost{background:#fff;color:var(--teal);border:1px solid #cfe3dc;margin-top:10px}
   .btn--ghost:hover{background:var(--teal-soft)}
+  .btn--wa{background:#1f9d55}
+  .btn--wa:hover{background:#188a49}
   .qr{width:236px;max-width:100%;margin:4px auto 16px;padding:10px;border:1px solid var(--line);border-radius:14px;background:#fff}
   .qr svg{display:block;width:100%;height:auto}
   .codigo{width:100%;font:500 12px/1.45 'JetBrains Mono',ui-monospace,Menlo,monospace;word-break:break-all;padding:12px;border:1px solid var(--line);border-radius:12px;background:#fbfaf6;color:var(--ink);resize:none}
@@ -89,7 +91,9 @@ async function render() {
     return;
   }
   if (d.status === 'pago') {
+    const msg = `Olá, CapsBR! Acabei de pagar o pedido ${d.ref} (${d.descricao}), no valor de ${brl(d.valor)}. O pagamento foi confirmado em ${dBR(d.pagoData)}.${d.recibo ? ` Comprovante: ${d.recibo}` : ''}`;
     card.innerHTML = `${cabecalho(d)}<div class="estado estado--ok"><span>✓</span><span><b>Pagamento confirmado</b>Recebemos em ${dBR(d.pagoData)}. Obrigado! Quem te atendeu já pode seguir com o seu pedido.</span></div>
+      ${d.whatsapp ? `<a class="btn btn--wa" href="https://wa.me/${esc(d.whatsapp)}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener noreferrer">Avisar a CapsBR no WhatsApp</a>` : ''}
       ${d.recibo ? `<a class="btn btn--ghost" href="${esc(d.recibo)}" target="_blank" rel="noopener noreferrer">Ver comprovante</a>` : ''}`;
     return;
   }

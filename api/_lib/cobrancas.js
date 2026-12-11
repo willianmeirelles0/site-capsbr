@@ -405,8 +405,10 @@ async function revisarPagoIntegral(vendaId) {
  */
 export async function registrarEstorno(cob, { data, obs, ator }) {
   if (cob.status !== 'pago') return { error: 'Só dá para registrar estorno de uma cobrança paga.', status: 409 };
-  if (!dataValida(data) || data > hojeSP()) return { error: 'Informe a data do estorno (hoje ou antes).', status: 422 };
-  if (cob.pagoData && data < cob.pagoData) return { error: 'O estorno não pode ser antes do pagamento.', status: 422 };
+  const br = d => d.split('-').reverse().join('/');
+  if (!dataValida(data)) return { error: 'Informe a data em que você fez o estorno no app.', status: 422 };
+  if (data > hojeSP()) return { error: `A data do estorno não pode ser depois de hoje (${br(hojeSP())}). Use o dia em que você pediu o estorno no app, mesmo que o dinheiro caia depois.`, status: 422 };
+  if (cob.pagoData && data < cob.pagoData) return { error: `O estorno não pode ser antes do pagamento (${br(cob.pagoData)}).`, status: 422 };
   const r = await comTrava(cob.id, async () => {
     const atual = await getCobranca(cob.id);
     if (!atual || atual.status !== 'pago') return { error: 'Esta cobrança não está mais como paga.', status: 409 };
