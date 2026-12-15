@@ -257,7 +257,7 @@
         <div class="pr__row"><span>Fabricação<small>${nf(v)} un. × ${brl(c.unit)}</small></span><b>${brl(c.fab)}</b></div>
         <div class="pr__row"><span>Impressão de rótulos<small>${nf(rq)} unidades</small></span><b>${brl(c.rot)}</b></div>
         <div class="pr__row"><span>Notificação ANVISA</span><b>${brl(c.anvisa)}</b></div>
-        <div class="pr__row"><span>Arte do rótulo<small>${(p.fornecedor && p.fornecedor.arteGratis) ? 'sempre cortesia com este fornecedor' : v >= ARTE_MIN ? `a partir de ${nf(ARTE_MIN)} un.` : `abaixo de ${nf(ARTE_MIN)} un.`}</small></span><b>${c.arte ? brl(c.arte) : 'Cortesia'}</b></div>
+        <div class="pr__row"><span>Arte do rótulo${(p.fornecedor && p.fornecedor.arteGratis) ? '' : `<small>${v >= ARTE_MIN ? `a partir de ${nf(ARTE_MIN)} un.` : `abaixo de ${nf(ARTE_MIN)} un.`}</small>`}</span><b>${c.arte ? brl(c.arte) : 'Cortesia'}</b></div>
       </div>
       <div class="pr__tot"><span>Total estimado</span><b>${brl(c.total)}</b></div>
       <p class="pr__inc">Já inclui <b>rótulo personalizado, teste de estabilidade e tabela nutricional</b>. Frete não incluso.</p>
