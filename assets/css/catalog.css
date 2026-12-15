@@ -109,7 +109,7 @@ input{font:inherit}
 @media (max-width:640px){.policy-modal-content{padding:40px 24px 32px}}
 
 /* ---------- Animação de boas-vindas ---------- */
-.intro{position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse 70% 60% at 50% 45%,#12403a,var(--deep) 70%);color:#f3f7f5;cursor:pointer;transition:opacity .8s var(--ease),transform .9s var(--ease)}
+.intro{position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse 70% 60% at 50% 45%,#12403a,var(--deep) 70%);color:#f3f7f5;cursor:pointer;transition:opacity .45s var(--ease),transform .5s var(--ease)}
 .intro[hidden]{display:none}
 .intro.is-out{opacity:0;transform:scale(1.04);pointer-events:none}
 .is-intro body{overflow:hidden}
@@ -117,15 +117,15 @@ input{font:inherit}
 .intro__logo{width:min(380px,78vw)}
 .intro__svg{width:100%;height:auto;overflow:visible}
 .intro__svg path{fill:transparent;stroke:var(--mint);stroke-width:1.4;stroke-dasharray:1;stroke-dashoffset:1}
-.intro.is-play .intro__svg path{animation:draw 1.5s var(--ease) var(--d,0s) forwards,fillIn .7s ease calc(1.25s + var(--d,0s)) forwards}
+.intro.is-play .intro__svg path{animation:draw .8s var(--ease) var(--d,0s) forwards,fillIn .4s ease calc(.6s + var(--d,0s)) forwards}
 @keyframes draw{to{stroke-dashoffset:0}}
 @keyframes fillIn{to{fill:#f4eded;stroke-opacity:0}}
 .intro__fallback{display:block;height:90px;background:url(../img/capsbr-logo-branca-header.png) center/contain no-repeat;opacity:0;animation:up .8s var(--ease) .3s forwards}
 .intro__hi{margin-top:44px;font-family:var(--f-display);font-size:clamp(30px,6vw,46px);font-weight:600;letter-spacing:-.04em;line-height:1.05;opacity:0;transform:translateY(16px)}
 .intro__hi b{font-weight:600;color:var(--mint)}
 .intro__sub{margin-top:12px;font-size:clamp(15px,3.6vw,17px);color:#a9c2bb;opacity:0;transform:translateY(16px)}
-.intro.is-play .intro__hi{animation:up .9s var(--ease) 1.9s forwards}
-.intro.is-play .intro__sub{animation:up .9s var(--ease) 2.2s forwards}
+.intro.is-play .intro__hi{animation:up .6s var(--ease) .45s forwards}
+.intro.is-play .intro__sub{animation:up .6s var(--ease) .65s forwards}
 @keyframes up{to{opacity:1;transform:none}}
 .intro__skip{position:absolute;bottom:max(24px,env(safe-area-inset-bottom));left:50%;translate:-50% 0;font-family:var(--f-mono);font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#6f8f87}
 @media (prefers-reduced-motion:reduce){

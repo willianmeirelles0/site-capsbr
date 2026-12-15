@@ -558,7 +558,7 @@
       svg.querySelectorAll('rect').forEach(r => r.remove());
       svg.removeAttribute('width'); svg.removeAttribute('height');
       svg.setAttribute('class', 'intro__svg'); svg.setAttribute('aria-hidden', 'true');
-      svg.querySelectorAll('path').forEach((p, i) => { p.setAttribute('pathLength', '1'); p.removeAttribute('fill'); p.style.setProperty('--d', (i * 0.018).toFixed(3) + 's'); });
+      svg.querySelectorAll('path').forEach((p, i) => { p.setAttribute('pathLength', '1'); p.removeAttribute('fill'); p.style.setProperty('--d', (i * 0.01).toFixed(3) + 's'); });
       $('.js-intro-logo', el).replaceChildren(document.importNode(svg, true));
     } catch { $('.js-intro-logo', el).innerHTML = '<span class="intro__fallback"></span>'; }
     requestAnimationFrame(() => el.classList.add('is-play'));
@@ -566,11 +566,11 @@
       if (el.classList.contains('is-out')) return;
       el.classList.add('is-out');
       document.documentElement.classList.remove('is-intro');
-      setTimeout(() => el.remove(), 900);
+      setTimeout(() => el.remove(), 500);
     };
     el.addEventListener('click', close);
     addEventListener('keydown', close, { once: true });
-    setTimeout(close, reduce ? 1600 : 4300);
+    setTimeout(close, reduce ? 1000 : 1700);
   }
 
   render();
