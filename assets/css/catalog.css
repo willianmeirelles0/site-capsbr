@@ -301,7 +301,7 @@ a.toc__row:active .toc__ar{opacity:1;transform:translateX(1mm)}
 .pp__stage:has(.i-liq)::before{width:32mm}
 .pp__stage .i-caps,.pp__stage .i-gom,.pp__stage .i-sol{width:50mm}
 .pp__stage .i-liq{width:26mm}
-.pp__stage .i-sac{width:66mm}
+.pp__stage .i-sac{width:56mm}
 .pp__stage .code{position:absolute;top:5mm;left:5mm;background:rgba(255,255,255,.7)}
 .pp__hot{position:absolute;top:5mm;right:5mm;padding:1mm 2.6mm;border-radius:99px;background:var(--g);color:#fff;font-size:6.6pt;font-weight:700}
 .pp__off{position:absolute;bottom:5mm;right:5mm;display:grid;place-items:center;width:15mm;height:15mm;border-radius:50%;background:var(--g);color:#fff;font-family:var(--f-display);font-size:11pt;font-weight:600;letter-spacing:-.03em;line-height:1;text-align:center}
@@ -566,7 +566,7 @@ a.toc__row:active .toc__ar{opacity:1;transform:translateX(1mm)}
   .pp__stage:has(.i-liq)::before{width:150px}
   .pp__stage .i-caps,.pp__stage .i-gom,.pp__stage .i-sol{width:190px}
   .pp__stage .i-liq{width:110px}
-  .pp__stage .i-sac{width:270px}
+  .pp__stage .i-sac{width:230px}
   .pp__stage .code{top:20px;left:20px;padding:5px 12px}
   .pp__hot{top:20px;right:20px;font-size:12px;padding:5px 12px}
   .pp__off{width:72px;height:72px;right:20px;bottom:20px;font-size:22px}
@@ -802,7 +802,7 @@ a.toc__row:active .toc__ar{opacity:1;transform:translateX(1mm)}
   .pp__stage img{bottom:42px}
   .pp__stage .i-caps,.pp__stage .i-gom,.pp__stage .i-sol{width:150px}
   .pp__stage .i-liq{width:130px}
-  .pp__stage .i-sac{width:220px}
+  .pp__stage .i-sac{width:190px}
   .pp__stage::before{bottom:30px;width:190px;height:28px}
   .pp__stage:has(.i-liq)::before{width:140px}
   .pp__stage .code{top:16px;left:16px;padding:4px 10px}

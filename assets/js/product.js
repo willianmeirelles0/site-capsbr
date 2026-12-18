@@ -22,7 +22,7 @@
   /* ---------- SEO: meta tags + JSON-LD específicos desta fórmula ---------- */
   const CARD_BY_TIPO = { 'Líquidos': 'liquidos-card.jpg', 'Gomas e Pastilhas': 'gomas-card.jpg', 'Solúveis': 'soluveis-card.jpg' };
   const pageUrl = `https://www.capsbr.com.br/produto.html?p=${encodeURIComponent(p.slug)}`;
-  const SACHE = p.id === 'S-018'; // foto própria: caixa e sachê
+  const SACHE = /sach[eê]/i.test(p.tamanho || ''); // produto em sachê: foto de caixa e sachê
   const ogImage = `https://www.capsbr.com.br/assets/img/${SACHE ? 'saches-card.jpg' : CARD_BY_TIPO[p.tipo] || 'capsulas-card.jpg'}`;
   const seoDesc = `${p.descricao} ${p.tamanho}, a partir de ${brl(minPrice(p))}/un. Rótulo personalizado, teste de estabilidade e notificação ANVISA inclusos.`.slice(0, 300);
   const metaAttr = (sel, attr, v) => { const el = $(sel); if (el) el.setAttribute(attr, v); };
@@ -76,7 +76,7 @@
     'Gomas e Pastilhas': { src: 'gomas-recorte.png', w: 502, h: 820 },
     'Solúveis': { src: 'soluveis-recorte.png', w: 544, h: 820 },
   };
-  const cut = SACHE ? { src: 'saches-recorte.png', w: 900, h: 617 } : CUT_BY_TIPO[p.tipo] || { src: 'capsulas-recorte.png', w: 514, h: 820 };
+  const cut = SACHE ? { src: 'saches-recorte.png', w: 900, h: 747 } : CUT_BY_TIPO[p.tipo] || { src: 'capsulas-recorte.png', w: 514, h: 820 };
   const photo = $('.js-photo'); if (photo) photo.innerHTML = `<img src="assets/img/${cut.src}" alt="${esc(p.titulo)}, ${SACHE ? 'caixa e sachê' : isLiq ? 'frasco conta-gotas' : 'pote'} com a sua marca" width="${cut.w}" height="${cut.h}" fetchpriority="high" decoding="async">`;
   if (isLiq && photo) photo.classList.add('is-liq');
   if (SACHE && photo) photo.classList.add('is-sache');

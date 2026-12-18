@@ -140,12 +140,11 @@ ${line(38, 238, l2, 8, 124, 600, FONT_B, t.sub, .06)}
     'Gomas e Pastilhas': { img: 'gomas', alt: 'pote de gomas', w: 480, h: 720 },
     'Solúveis': { img: 'soluveis', alt: 'pote de pó solúvel', w: 480, h: 720 },
   };
-  // produtos com foto própria (no lugar da foto do tipo)
-  const PHOTO_BY_ID = {
-    'S-018': { img: 'saches', alt: 'caixa e sachê', w: 720, h: 494 },
-  };
+  // produtos em sachê (pela apresentação, ex.: "14 sachês de 6 g") usam a foto de caixa e sachê
+  const isSache = p => /sach[eê]/i.test(p.tamanho || '');
+  const PHOTO_SACHE = { img: 'saches', alt: 'caixa e sachê', w: 720, h: 606 };
   const photoFor = p => {
-    const ph = PHOTO_BY_ID[p.id] || PHOTO_BY_TIPO[p.tipo] || { img: 'capsulas', alt: 'pote de cápsulas', w: 480, h: 720 };
+    const ph = (isSache(p) && PHOTO_SACHE) || PHOTO_BY_TIPO[p.tipo] || { img: 'capsulas', alt: 'pote de cápsulas', w: 480, h: 720 };
     return `<span class="pcard__photo"><img src="assets/img/${ph.img}-card.jpg" alt="${esc(p.titulo)}, ${ph.alt}" loading="lazy" decoding="async" width="${ph.w}" height="${ph.h}"></span>`;
   };
   // [de, por] → preço vigente (promo ou normal)
