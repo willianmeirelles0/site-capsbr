@@ -405,8 +405,9 @@ function blobShadow() {
   m.rotation.x = -Math.PI / 2; m.position.y = .002; return m;
 }
 
-/* cápsulas creme empilhadas dentro do pote (InstancedMesh, de baixo pra cima) */
-const CREAM = { body: '#e4d3a3', cap: '#dcc794' };
+/* cápsulas brancas empilhadas dentro do pote (InstancedMesh, de baixo pra cima),
+   mesma cor das que caem da máquina */
+const CREAM = { body: '#ffffff', cap: '#ffffff' };
 let PILE_PTS = null;
 function pilePoints(top) {
   if (PILE_PTS) return PILE_PTS;
