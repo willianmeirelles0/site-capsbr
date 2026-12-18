@@ -258,7 +258,7 @@ function renderProducts() {
     const errs = productErrors(i);
     const keys = Object.keys(p.volumes || {}).map(Number).sort((a, b) => a - b);
     const last = keys.length ? p.volumes[keys[keys.length - 1]] : null;
-    const img = IMG_BY_TIPO[p.tipo] || 'capsulas';
+    const img = p.id === 'S-018' ? 'saches' : IMG_BY_TIPO[p.tipo] || 'capsulas';
     return `<tr data-i="${i}" class="${errs.length ? 'is-err' : ''}${p.ativo === false ? ' is-off' : ''}">
       <td class="c-sel"><input type="checkbox" data-act="sel" ${state.sel.has(p.id) ? 'checked' : ''} aria-label="Selecionar ${esc(p.id)}"></td>
       <td><div class="ord"><input type="number" class="ord-pos" inputmode="numeric" min="1" max="${list.length}" value="${i + 1}" data-i="${i}" title="Posição" ${filtering ? 'disabled' : ''}>

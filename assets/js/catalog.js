@@ -65,6 +65,11 @@
     'Solúveis': { src: 'assets/img/soluveis-recorte.png', cls: 'i-sol', alt: 'pote de pó solúvel' },
   };
   const imgFor = tipo => IMG[tipo] || IMG['Cápsulas'];
+  // produtos com foto própria (no lugar da foto do tipo), só na página do produto
+  const IMG_BY_ID = {
+    'S-018': { src: 'assets/img/saches-recorte.png', cls: 'i-sac', alt: 'caixa e sachê' },
+  };
+  const imgForP = p => IMG_BY_ID[p.id] || imgFor(p.tipo);
   const ARROW = '<svg viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M1 7h11M8 2.5L12.5 7 8 11.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const WAIC = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.8 11.9 11.9 0 0 0 4.6 4c1.7.7 2.3.8 3.2.7.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.2-.2-.5-.3z"/></svg>';
   const DL = '<svg viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M7 1.5v8M3.5 6.5L7 10l3.5-3.5M2 12.5h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -295,7 +300,7 @@
           <div class="pp__rings"><i></i><i></i><i></i></div>
           <span class="code">${esc(p.id)}</span>
           ${p.destaque ? `<span class="pp__hot">${esc(p.destaque)}</span>` : ''}
-          <img class="${imgFor(p.tipo).cls}" src="${imgFor(p.tipo).src}" alt="${esc(p.titulo)}, ${imgFor(p.tipo).alt}" loading="lazy">
+          <img class="${imgForP(p).cls}" src="${imgForP(p).src}" alt="${esc(p.titulo)}, ${imgForP(p).alt}" loading="lazy">
           <span class="pp__size">${esc(p.tamanho)}</span>
         </div>
         <div class="pp__info">
