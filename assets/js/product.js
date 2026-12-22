@@ -60,6 +60,14 @@
   set('.js-crumb', p.titulo);
   set('.js-code', p.id); set('.js-code2', p.id);
   set('.js-cat', `${p.tipo} · ${p.categoria}`);
+  // objetivos: atalhos para a vitrine filtrada (só navegação, sem promessa de efeito)
+  const OBJ = window.OBJETIVOS || [];
+  const pObjs = (p.objetivos || []).map(id => OBJ.find(o => o.id === id)).filter(Boolean);
+  const objBox = $('.js-objs');
+  if (objBox && pObjs.length) {
+    objBox.hidden = false;
+    objBox.innerHTML = `<span class="pd-objs__l mono">Objetivo</span>` + pObjs.map(o => `<a class="pd-obj" href="index.html?obj=${encodeURIComponent(o.id)}#formulas">${esc(o.nome)}</a>`).join('');
+  }
   $('.js-hot').hidden = !p.destaque;
   set('.js-hot', p.destaque);
   set('.js-title', p.titulo);
@@ -215,7 +223,8 @@
   update(true);
 
   /* ---------- Relacionados ---------- */
-  const rel = P.filter(x => x !== p && x.ativo !== false).sort((a, b) => (b.tipo === p.tipo) - (a.tipo === p.tipo) || (b.categoria === p.categoria) - (a.categoria === p.categoria) || !!b.destaque - !!a.destaque).slice(0, 4);
+  const comum = x => (x.objetivos || []).filter(id => (p.objetivos || []).includes(id)).length;
+  const rel = P.filter(x => x !== p && x.ativo !== false).sort((a, b) => comum(b) - comum(a) || (b.tipo === p.tipo) - (a.tipo === p.tipo) || (b.categoria === p.categoria) - (a.categoria === p.categoria) || !!b.destaque - !!a.destaque).slice(0, 4);
   $('.js-rel').innerHTML = rel.map(x => `
     <a class="spot pcard" href="produto.html?p=${esc(x.slug)}" data-reveal>
       <div class="pcard__top"><span class="tag tag--code" data-scramble>${esc(x.id)}</span></div>

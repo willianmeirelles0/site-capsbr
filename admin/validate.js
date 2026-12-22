@@ -4,6 +4,8 @@
    Sem dependências. Toda gravação passa por normalizeCatalog().
    ========================================================= */
 
+import { limparObjetivos } from './objetivos.js';
+
 export const TIPOS = ['Cápsulas', 'Líquidos', 'Gomas e Pastilhas', 'Solúveis'];
 export const ROTULO_QTYS = [500, 1000];
 export const DESTAQUES = ['', 'Mais pedido', 'Lançamento', 'Novidade', 'Promoção'];
@@ -164,6 +166,8 @@ export function normalizeProduct(raw, i = 0) {
     naoContem: clean(p.naoContem, 600),
   };
   if (fornecedor) out.fornecedor = fornecedor;
+  // objetivos: só grava quando o Admin já definiu (sem o campo, vale o padrão de admin/objetivos.js)
+  if (Array.isArray(p.objetivos)) out.objetivos = limparObjetivos(p.objetivos);
   return { product: out, errors };
 }
 

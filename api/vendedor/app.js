@@ -31,6 +31,7 @@ import { getCustos, getParams, analisarProduto, visaoVendedor, calcularPedido, r
 import { parseItensVendedor, montarPropostaVendedor, propostaParaVendedor, isDoVendedor, linkLiberado } from '../_lib/propvendedor.js';
 import { getVenda, saveVenda, deleteVenda, listVendas, montarVenda, mudarStatus, vendaParaVendedor } from '../_lib/vendas.js';
 import { montarConta, getDadosComissao, contaParaVendedor, comissaoDaVenda, valorPagoDe, hojeSP, montarExtrato } from '../_lib/comissoes.js';
+import { objetivosPublicos } from '../../admin/objetivos.js';
 import {
   listCobrancas, cobrancasDaVenda, resumoPagamento, painelCobrancas, criarCobranca, cancelarCobranca, getCobranca,
   processarInfinitePay, cobrancaView, baseUrl, ErroPagamento, encerrarCobrancasDaVenda,
@@ -64,7 +65,7 @@ export const GET = vendedorOnly(async (req, { user }) => {
       .map(p => ({ p, a: analisarProduto(p, custos, params) }))
       .filter(({ a }) => !a.bloqueado)
       .map(({ p, a }) => visaoVendedor(p, a, costs));
-    return json({ produtos, anvisaPadrao: costs.anvisa });
+    return json({ produtos, anvisaPadrao: costs.anvisa, objetivos: objetivosPublicos() });
   }
   if (r === 'propostas') {
     const id = idDe(req);

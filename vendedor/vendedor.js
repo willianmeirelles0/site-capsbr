@@ -6,6 +6,7 @@
    Fase 3: cobranças ao cliente (link InfinitePay e Pix direto). */
 import { baixarCSV, imprimir, periodo, periodoTxt, extratoCSV, extratoHtml, hojeArquivo } from '/admin/relatorio.js';
 import { painelCobrancas } from '/admin/cobrancas.js';
+import { OBJETIVOS, objetivosDaBusca } from '/admin/objetivos.js';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -106,7 +107,8 @@ $('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-ta
 const sessaoExpirou = r => { if (r.status === 401) { showLogin('Sua sessão expirou. Entre de novo.'); return true; } return false; };
 
 /* ---------- fórmulas e comissões ---------- */
-const cat = { produtos: [], q: '', tipo: '' };
+const cat = { produtos: [], q: '', tipo: '', obj: '' };
+const OBJ_NOME = Object.fromEntries(OBJETIVOS.map(o => [o.id, o.nome]));
 async function loadCatalogo() {
   $('#flist').innerHTML = '<p class="muted">Carregando…</p>';
   const r = await api('/api/vendedor/app?r=catalogo').catch(() => ({ ok: false, data: {} }));
@@ -119,10 +121,12 @@ async function loadCatalogo() {
 const tag = f => `<span class="ctag ctag--${String(f.comissaoPct).replace('.', '_')}">${pct(f.comissaoPct)}</span>`;
 function renderCatalogo() {
   const q = cat.q.trim().toLowerCase();
-  const list = cat.produtos.filter(p => (!cat.tipo || p.tipo === cat.tipo) && (!q || [p.codigo, p.titulo, p.categoria].join(' ').toLowerCase().includes(q)));
+  const objQ = objetivosDaBusca(q);
+  const textoBate = p => [p.codigo, p.titulo, p.categoria].join(' ').toLowerCase().includes(q) || (p.objetivos || []).some(o => objQ.includes(o));
+  const list = cat.produtos.filter(p => (!cat.tipo || p.tipo === cat.tipo) && (!cat.obj || (p.objetivos || []).includes(cat.obj)) && (!q || textoBate(p)));
   $('#fempty').hidden = list.length > 0;
   $('#flist').innerHTML = list.map(p => `<article class="fcard">
-    <header><div><b>${esc(p.titulo)}</b><small>${esc(p.codigo)} · ${esc(p.tipo)} · ${esc(p.tamanho)}</small></div></header>
+    <header><div><b>${esc(p.titulo)}</b><small>${esc(p.codigo)} · ${esc(p.tipo)} · ${esc(p.tamanho)}</small>${(p.objetivos || []).length ? `<div class="fobjs">${p.objetivos.map(o => `<button type="button" class="fobj" data-fobj="${esc(o)}">${esc(OBJ_NOME[o] || o)}</button>`).join('')}</div>` : ''}</div></header>
     <div class="table-wrap"><table class="table ftable"><thead><tr><th>Quantidade</th><th class="num">Preço un.</th><th class="num">Total dos produtos</th><th class="num">Sua comissão</th><th class="num">Desconto sozinho</th><th></th></tr></thead><tbody>
     ${p.faixas.map(f => f.disponivel ? `<tr><td>${nf(f.qtd)} un.</td><td class="num">${brl(f.precoUnit)}</td><td class="num">${brl(f.totalProdutos)}</td>
       <td class="num">${tag(f)} <b>${brl(f.comissaoValor)}</b></td><td class="num">${f.descontoAutoPct > 0 ? 'até ' + pct(f.descontoAutoPct) : 'sem desconto'}</td>
@@ -131,11 +135,15 @@ function renderCatalogo() {
     </tbody></table></div></article>`).join('');
 }
 $('#fq').addEventListener('input', e => { cat.q = e.target.value; renderCatalogo(); });
+$('#fobjSel').innerHTML = '<option value="">Todos os objetivos</option>' + OBJETIVOS.map(o => `<option value="${o.id}">${esc(o.nome)}</option>`).join('');
+$('#fobjSel').addEventListener('change', e => { cat.obj = e.target.value; renderCatalogo(); });
 $('#ftipo').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   cat.tipo = b.dataset.v; $$('#ftipo button').forEach(x => x.classList.toggle('is-active', x === b)); renderCatalogo();
 });
 $('#flist').addEventListener('click', e => {
+  const fo = e.target.closest('[data-fobj]');
+  if (fo) { cat.obj = fo.dataset.fobj; $('#fobjSel').value = cat.obj; renderCatalogo(); $('#fobjSel').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return; }
   const b = e.target.closest('[data-add]'); if (!b) return;
   addItem(b.dataset.add, Number(b.dataset.q));
   tab('pedido');

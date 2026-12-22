@@ -6,6 +6,8 @@
 import { TIPOS, ROTULO_QTYS, DESTAQUES, LIMITS, clean, slugify, toNumber, brl, maxDiscount, normalizeProduct, normalizeCatalog } from './validate.js';
 import { baixarCSV, baixarJSON, imprimir, periodo, periodoTxt, extratoCSV, extratoHtml, hojeArquivo } from './relatorio.js';
 import { painelCobrancas } from './cobrancas.js';
+import { OBJETIVOS, objetivosDe, objetivosDaBusca } from './objetivos.js';
+const OBJ_NOME = Object.fromEntries(OBJETIVOS.map(o => [o.id, o.nome]));
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -253,7 +255,7 @@ function renderProducts() {
   renderFornFilter();
   const rows = list.map((p, i) => ({ p, i })).filter(({ p }) =>
     (!state.tipo || p.tipo === state.tipo) && fornMatch(p) &&
-    (!q || [p.titulo, p.nome, p.id, p.categoria, p.slug].join(' ').toLowerCase().includes(q)));
+    (!q || [p.titulo, p.nome, p.id, p.categoria, p.slug, ...objetivosDe(p).map(o => OBJ_NOME[o])].join(' ').toLowerCase().includes(q) || objetivosDe(p).some(o => objetivosDaBusca(q).includes(o))));
   $('#pTable tbody').innerHTML = rows.map(({ p, i }) => {
     const errs = productErrors(i);
     const keys = Object.keys(p.volumes || {}).map(Number).sort((a, b) => a - b);
@@ -384,6 +386,8 @@ function openEditor(index, blank) {
   f.id.value = p.id; f.slug.value = p.slug; f.tipo.value = TIPOS.includes(p.tipo) ? p.tipo : TIPOS[0];
   f.categoria.value = p.categoria; f.tamanho.value = p.tamanho; f.destaque.value = DESTAQUES.includes(p.destaque) ? p.destaque : ''; f.ativo.checked = p.ativo !== false;
   f.descricao.value = p.descricao; f.porcao.value = p.porcao || ''; f.porcoes.value = p.porcoes || ''; f.naoContem.value = p.naoContem || '';
+  const objs = objetivosDe(p);
+  $('#objGrid').innerHTML = OBJETIVOS.map(o => `<label class="objchk"><input type="checkbox" data-obj="${o.id}"${objs.includes(o.id) ? ' checked' : ''}><span>${esc(o.nome)}</span></label>`).join('');
   // desconto: vazio quando igual ao automático
   const auto = maxDiscount(numVolumes(p.volumes));
   f.desconto.value = p.desconto === '' || p.desconto === auto ? '' : p.desconto;
@@ -472,6 +476,12 @@ function readForm() {
     porcao: f.porcao.value, porcoes: f.porcoes.value,
     tabela: $$('#nutBody tr').map(tr => $$('input', tr).map(i => i.value)),
     naoContem: f.naoContem.value,
+    objetivos: (() => {
+      // mantém a ordem que já existia (o primeiro é o principal) e põe os novos no fim
+      const marcados = $$('#objGrid [data-obj]').filter(i => i.checked).map(i => i.dataset.obj);
+      const antes = ed.index >= 0 ? objetivosDe(state.draft.products[ed.index]) : [];
+      return [...antes.filter(o => marcados.includes(o)), ...marcados.filter(o => !antes.includes(o))];
+    })(),
   };
 }
 

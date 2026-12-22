@@ -114,6 +114,60 @@
       <div class="pay__row"><span class="pay__it"><span class="pay__ic">${PIXIC}</span>Pague no <b>Pix</b></span><span class="pay__or">ou</span><span class="pay__it"><span class="pay__ic">${CARDIC}</span>em até <b>12x no cartão</b></span></div>
       <p class="pay__note">No cartão, as taxas do parcelamento são somadas ao valor.</p>
     </div>` : '';
+  const OBJ_IC = {
+    emagrecimento: '<path d="M12 3c.6 3.2 4.5 5 4.5 9.4A4.5 4.5 0 0 1 12 17a4.5 4.5 0 0 1-4.5-4.6C7.5 9.8 9.7 8.6 10.2 6c1.5 1.3 1.8 2.8 1.8 2.8"/><path d="M5 21h14"/>',
+    energia: '<path d="M13 2.5L5 13.5h6l-1 8 8-11h-6z"/>',
+    performance: '<path d="M6.5 7v10M17.5 7v10M3.5 9.5v5M20.5 9.5v5M6.5 12h11"/>',
+    libido: '<path d="M12 20s-7.5-4.4-7.5-10A4.2 4.2 0 0 1 12 7.3 4.2 4.2 0 0 1 19.5 10c0 5.6-7.5 10-7.5 10z"/>',
+    feminino: '<circle cx="12" cy="9" r="5"/><path d="M12 14v7M9 18h6"/>',
+    masculino: '<circle cx="10" cy="14" r="5"/><path d="M13.6 10.4L20 4M15 4h5v5"/>',
+    sono: '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>',
+    foco: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".6" fill="currentColor"/>',
+    beleza: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M18.5 16l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>',
+    articulacoes: '<path d="M8.5 8.5l7 7"/><path d="M6.2 4.2a2 2 0 0 0-2 2 2 2 0 0 0 1 3.4 2 2 0 0 0 3.3-1.1M17.8 19.8a2 2 0 0 0 2-2 2 2 0 0 0-1-3.4 2 2 0 0 0-3.3 1.1"/><path d="M6.2 4.2a2 2 0 0 1 3.4 1 2 2 0 0 1-1.1 3.3M17.8 19.8a2 2 0 0 1-3.4-1 2 2 0 0 1 1.1-3.3"/>',
+    imunidade: '<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2.2 2.2L15.5 10"/>',
+    antioxidante: '<path d="M5 19c0-8 5-13 14-14-.5 9-5.6 14-13 14z"/><path d="M5 19l7-7"/>',
+  };
+  const OBJ_TOM = {
+    emagrecimento: ['#fdeee6', '#c2552b'],
+    energia: ['#fdf4dc', '#b07d0b'],
+    performance: ['#e6eefb', '#2f5fae'],
+    libido: ['#fbe7ea', '#b33a52'],
+    feminino: ['#f7e8f3', '#9a3d7f'],
+    masculino: ['#e5f0f4', '#2b6f86'],
+    sono: ['#ecebfa', '#5a4fb0'],
+    foco: ['#e9f3ee', '#2c6b5f'],
+    beleza: ['#fcece4', '#b2573d'],
+    articulacoes: ['#f1eee6', '#7a6440'],
+    imunidade: ['#e3f2ec', '#14745a'],
+    antioxidante: ['#eef4e2', '#55782a'],
+  };
+  const OBJS = window.OBJETIVOS || [];
+  const objIcon = id => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${OBJ_IC[id] || OBJ_IC.foco}</svg>`;
+  // página "Escolha pelo objetivo": só navegação (cada nome leva à página da fórmula)
+  const objetivosPage = (list) => {
+    // dentro do cartão: primeiro quem tem esse objetivo como principal, depois os mais pedidos
+    const rank = (p, id) => p.objetivos.indexOf(id) * 2 + (p.destaque === 'Mais pedido' ? 0 : 1);
+    const cards = OBJS.map(o => ({ o, items: list.filter(p => (p.objetivos || []).includes(o.id)).sort((a, b) => rank(a, o.id) - rank(b, o.id)) })).filter(c => c.items.length);
+    if (cards.length < 3 || list.length < 6) return '';
+    const MAX = 4;
+    return `<section class="page obp" aria-label="Escolha pelo objetivo">
+      ${head('Índice · <b>Por objetivo</b>')}
+      <div class="eyebrow"><span class="num">02</span><span class="line"></span><span class="mono">Por objetivo</span></div>
+      <h2 class="display h2">Escolha pelo <span class="accent">objetivo.</span></h2>
+      <p class="lead toc__lead">O que o seu cliente procura? As fórmulas estão agrupadas pelo objetivo de quem compra. Toque no nome para ir direto à fórmula.</p>
+      <div class="obgrid">${cards.map(({ o, items }) => {
+        const [bg, ink] = OBJ_TOM[o.id] || ['#f6f5f2', '#14483f'];
+        return `<div class="obc" style="--ob-bg:${bg};--ob-ink:${ink}">
+          <div class="obc__h"><span class="obc__ic">${objIcon(o.id)}</span><span class="obc__n">${pad(items.length)}</span></div>
+          <h3>${esc(o.nome)}</h3>
+          <ul>${items.slice(0, MAX).map(p => `<li><a href="#${esc(p.id)}"><span>${esc(p.titulo)}</span><em data-goto="${esc(p.id)}"></em></a></li>`).join('')}</ul>
+          ${items.length > MAX ? `<p class="obc__more">e mais ${items.length - MAX} ${items.length - MAX === 1 ? 'fórmula' : 'fórmulas'}</p>` : ''}
+        </div>`;
+      }).join('')}</div>
+      ${foot()}
+    </section>`;
+  };
   const SHORT = { 'Cápsulas': 'cápsulas', 'Líquidos': 'líquidos', 'Gomas e Pastilhas': 'gomas', 'Solúveis': 'solúveis' };
   const cover = (list) => {
     const minVol = Math.min(...list.flatMap(vols));
@@ -423,7 +477,7 @@
     const groups = ORDER.map(t => ({ key: LINHA_BY_TIPO[t], label: t, items: sortHot(list.filter(p => p.tipo === t)) })).filter(g => g.items.length);
     document.documentElement.classList.toggle('no-prices', !state.precos);
     root.innerHTML = [
-      cover(list), about(list), index(groups),
+      cover(list), about(list), index(groups), objetivosPage(list),
       ...groups.flatMap((g, i) => [divider(g, i + 1, groups.length), ...g.items.map(product)]),
       invest(list), back(),
     ].join('');
@@ -453,6 +507,9 @@
     const clearBtn = $('.js-fsearch-clear', fsearchEl);
     const stripAcc = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '');
     const norm = s => stripAcc(s).toLowerCase().trim();
+    // objetivos: nome e palavras que o cliente usa ("menopausa", "insônia"...) levam às fórmulas marcadas
+    const objIdx = OBJS.map(o => ({ o, words: [norm(o.nome), norm(o.curto), ...(o.termos || []).map(norm)] }));
+    const objsDaBusca = q => q.length < 3 ? [] : objIdx.filter(({ words }) => words.some(w => w.split(/\s+/).some(x => x.startsWith(q)) || w.startsWith(q) || (q.length >= 4 && q.includes(w)))).map(x => x.o);
     const idx = ALL.map(p => ({
       p,
       hay: norm(`${p.titulo} ${p.nome || ''} ${p.categoria} ${p.tipo} ${p.id}`),
@@ -474,9 +531,14 @@
       const q = norm(raw);
       const toks = q.split(/\s+/).filter(Boolean);
       const out = [];
+      const objQ = objsDaBusca(q);
       for (const row of idx) {
         const combinedHay = row.hay + ' ' + row.ativos.map(a => a.n).join(' ');
-        if (!toks.every(t => combinedHay.includes(t))) continue;
+        if (!toks.every(t => combinedHay.includes(t))) {
+          const o = objQ.find(x => (row.p.objetivos || []).includes(x.id));
+          if (o) out.push({ p: row.p, sub: `Objetivo: ${o.nome} · ${row.p.tipo}`, titleQ: '' });
+          continue;
+        }
         if (row.hay.includes(q)) { out.push({ p: row.p, sub: `${row.p.tipo} · ${row.p.categoria}`, titleQ: q }); continue; }
         const m = row.ativos.find(a => a.n.includes(q));
         if (m) out.push({ p: row.p, sub: `Tabela nutricional: ${m.name}${m.unit ? ` (${m.unit})` : ''} · ${row.p.categoria}`, titleQ: '' });

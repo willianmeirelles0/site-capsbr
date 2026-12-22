@@ -29,7 +29,7 @@
   /* ---------- Products ---------- */
   const grid = $('.js-grid');
   const cardsHTML = () => P.map(p => `
-    <a class="spot pcard" href="produto.html?p=${esc(p.slug)}" data-tipo="${esc(p.tipo)}" data-hot="${p.destaque === 'Mais pedido'}">
+    <a class="spot pcard" href="produto.html?p=${esc(p.slug)}" data-tipo="${esc(p.tipo)}" data-hot="${p.destaque === 'Mais pedido'}" data-obj="${esc((p.objetivos || []).join(' '))}">
       <div class="pcard__top"><span class="tag tag--code" data-scramble>${esc(p.id)}</span></div>
       ${p.destaque ? `<span class="pcard__hot">${esc(p.destaque)}</span>` : ''}
       <div class="pcard__img pcard__img--photo">${photoFor(p)}</div>
@@ -53,19 +53,47 @@
   ].filter(f => f.n > 0 || f.k === 'all');
   const fbox = $('.js-filters');
   fbox.innerHTML = filters.map((f, i) => `<button class="chip${i ? '' : ' is-active'}" data-k="${f.k}">${f.l}<sup>${f.n}</sup></button>`).join('');
+  // filtro por tipo (acima) e por objetivo (faixa abaixo do título); os dois se combinam
+  const flt = { k: 'all', obj: '' };
+  const OBJ = (window.OBJETIVOS || []).map(o => ({ ...o, n: P.filter(p => (p.objetivos || []).includes(o.id)).length })).filter(o => o.n > 0);
+  const obox = $('.js-objbar');
+  const qObj = new URLSearchParams(location.search).get('obj');
+  if (OBJ.some(o => o.id === qObj)) flt.obj = qObj;
+  if (obox && OBJ.length) {
+    obox.hidden = false;
+    obox.innerHTML = `<span class="objbar__l mono">Por objetivo</span><div class="objbar__list">${OBJ.map(o => `<button class="ochip${flt.obj === o.id ? ' is-active' : ''}" data-obj="${esc(o.id)}" aria-pressed="${flt.obj === o.id}">${esc(o.curto)}<sup>${o.n}</sup></button>`).join('')}</div>`;
+  }
+  const passa = c => (flt.k === 'all' || c.dataset.tipo === flt.k || (flt.k === 'hot' && c.dataset.hot === 'true'))
+    && (!flt.obj || c.dataset.obj.split(' ').includes(flt.obj));
+  const empty = $('.js-pempty');
+  const aplicar = (anim = true) => {
+    const cards = $$('.pcard', grid);
+    const fim = () => {
+      cards.forEach(c => c.classList.toggle('is-out', !passa(c)));
+      const vis = cards.filter(c => !c.classList.contains('is-out'));
+      if (empty) empty.hidden = vis.length > 0;
+      if (!anim) { ScrollTrigger.refresh(); return; }
+      gsap.fromTo(vis, { opacity: 0, y: 30, scale: .97 }, { opacity: 1, y: 0, scale: 1, duration: .7, stagger: .04, ease: 'expo.out', onComplete: () => ScrollTrigger.refresh() });
+    };
+    if (!anim) return fim();
+    gsap.to(cards, { opacity: 0, y: 20, scale: .97, duration: .25, stagger: .015, ease: 'power2.in', onComplete: fim });
+  };
   fbox.addEventListener('click', e => {
     const b = e.target.closest('.chip'); if (!b) return;
     $$('.chip', fbox).forEach(c => c.classList.toggle('is-active', c === b));
-    const k = b.dataset.k;
-    const cards = $$('.pcard', grid);
-    gsap.to(cards, {
-      opacity: 0, y: 20, scale: .97, duration: .25, stagger: .015, ease: 'power2.in', onComplete: () => {
-        cards.forEach(c => c.classList.toggle('is-out', !(k === 'all' || c.dataset.tipo === k || (k === 'hot' && c.dataset.hot === 'true'))));
-        const vis = cards.filter(c => !c.classList.contains('is-out'));
-        gsap.fromTo(vis, { opacity: 0, y: 30, scale: .97 }, { opacity: 1, y: 0, scale: 1, duration: .7, stagger: .04, ease: 'expo.out', onComplete: () => ScrollTrigger.refresh() });
-      }
-    });
+    flt.k = b.dataset.k;
+    aplicar();
   });
+  obox?.addEventListener('click', e => {
+    const b = e.target.closest('.ochip'); if (!b) return;
+    flt.obj = flt.obj === b.dataset.obj ? '' : b.dataset.obj;
+    $$('.ochip', obox).forEach(c => { const on = c.dataset.obj === flt.obj; c.classList.toggle('is-active', on); c.setAttribute('aria-pressed', on); });
+    const u = new URL(location.href);
+    if (flt.obj) u.searchParams.set('obj', flt.obj); else u.searchParams.delete('obj');
+    history.replaceState(null, '', u);
+    aplicar();
+  });
+  if (flt.obj) aplicar(false);
 
   /* ---------- Brand builder ---------- */
   // o frasco 3D (scene3d.js) lê Caps.builder e escuta 'builder:change'

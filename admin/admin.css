@@ -400,3 +400,9 @@ input:focus,select:focus,textarea:focus{border-color:var(--teal);box-shadow:0 0 
   .cob__receber,.cob__qr{grid-template-columns:1fr}
   .cob__qrimg{max-width:220px}
 }
+
+/* objetivos no editor de produto */
+.objgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px}
+.objchk{display:flex;align-items:center;gap:9px;padding:9px 12px;border:1px solid var(--line,#e3e8e6);border-radius:10px;font-size:13.5px;cursor:pointer;transition:background .15s,border-color .15s}
+.objchk input{width:16px;height:16px;accent-color:var(--teal);flex:none}
+.objchk:has(input:checked){background:var(--teal-soft);border-color:var(--mint)}

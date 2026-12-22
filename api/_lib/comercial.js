@@ -7,6 +7,7 @@
    separada do catálogo: nunca entra no catálogo público nem nas propostas. */
 import { kvGet, kvSet } from './store.js';
 import { custosDoSite, precoNaFaixa, volumesDe, qtdsRotulo, calcPedido } from './preco.js';
+import { objetivosDe } from '../../admin/objetivos.js';
 
 const PARAMS_KEY = 'capsbr:comercial:params';
 const CUSTOS_KEY = 'capsbr:comercial:custos';
@@ -192,6 +193,7 @@ export function visaoVendedor(p, analise, costs) {
     titulo: p.titulo,
     tipo: p.tipo,
     categoria: p.categoria,
+    objetivos: objetivosDe(p),
     tamanho: p.tamanho,
     rotulos: qtdsRotulo(p, costs),
     faixas: analise.faixas.map(f => f.disponivel ? {

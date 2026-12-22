@@ -33,6 +33,10 @@
 .pd-crumb a:hover{color:var(--orange)}
 .pd-crumb b{color:var(--text);font-weight:500}
 .pd-tags{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pd-objs{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.pd-objs__l{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin-right:4px}
+.pd-obj{font-size:12.5px;font-weight:600;padding:5px 11px;border-radius:999px;background:color-mix(in srgb,var(--orange) 14%,transparent);color:var(--text);border:1px solid color-mix(in srgb,var(--orange) 35%,transparent);transition:background .2s}
+.pd-obj:hover{background:color-mix(in srgb,var(--orange) 26%,transparent)}
 .pd-hot{font-size:12px;font-weight:700;padding:6px 12px;border-radius:999px;background:var(--orange);color:#fff}
 .pd-title{font-size:clamp(38px,4.6vw,72px);margin:18px 0 12px}
 .pd-comp{font-family:var(--f-mono);font-size:13px;color:var(--orange);letter-spacing:.02em;margin-bottom:18px;max-width:52ch}
