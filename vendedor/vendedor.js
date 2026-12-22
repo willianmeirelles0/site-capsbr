@@ -773,6 +773,9 @@ function renderPainel() {
   const conta = v => !v.vendaInterna;
   const fechadas = vs.vendas.filter(v => conta(v) && v.status !== 'rascunho' && !ENCERRADA(v.status) && String((v.datas && v.datas.enviadaEm) || '').slice(0, 7) === mes);
   const soma = l => l.reduce((x, v) => x + ((v.totais && v.totais.total) || 0), 0);
+  // faturadas no mês: já faturadas pela CapsBR (ou quitadas) com faturamento neste mês
+  const faturadas = vs.vendas.filter(v => ['faturado', 'quitado'].includes(v.status) && String((v.datas && v.datas.faturadoEm) || '').slice(0, 7) === mes);
+  const comFat = faturadas.reduce((x, v) => x + ((v.totais && v.totais.comissao) || 0), 0);
   const propAbertas = props.filter(p => etapaProp(p) === 'ativa' || etapaProp(p) === 'pendente');
   const negVendas = vs.vendas.filter(v => conta(v) && ['rascunho', 'aguardando_sinal'].includes(v.status));
   const negValor = propAbertas.reduce((x, p) => x + ((p.totais && p.totais.total) || 0), 0) + soma(negVendas);
@@ -781,6 +784,7 @@ function renderPainel() {
   const pctMeta = Math.min(100, m.meta ? (m.vendas / m.meta) * 100 : 0);
   $('#pnKpis').innerHTML = `
     <div class="kpi kpi--main"><span>Fechado em ${esc(MESES[Number(mes.slice(5, 7)) - 1])}</span><b>${brl(soma(fechadas))}</b><small>${fechadas.length} ${fechadas.length === 1 ? 'venda enviada' : 'vendas enviadas'} para a CapsBR</small></div>
+    <div class="kpi kpi--fat" title="Vendas que a CapsBR faturou neste mês. A comissão libera quando o pagamento do cliente compensar."><span>Faturadas em ${esc(MESES[Number(mes.slice(5, 7)) - 1])}</span><b>${brl(soma(faturadas))}</b><small>${faturadas.length ? `${faturadas.length} ${faturadas.length === 1 ? 'venda' : 'vendas'}, sua comissão ${brl(comFat)}` : 'Nenhuma venda faturada neste mês ainda.'}</small></div>
     <div class="kpi"><span>Sua comissão</span><b>${brl(t.liberada + t.prevista)}</b><small>${brl(t.liberada)} a receber, ${brl(t.prevista)} prevista</small></div>
     <div class="kpi"><span>Em negociação</span><b>${brl(negValor)}</b><small>${propAbertas.length} ${propAbertas.length === 1 ? 'proposta' : 'propostas'} e ${negVendas.length} ${negVendas.length === 1 ? 'venda' : 'vendas'} sem sinal</small></div>
     <div class="kpi"><span>Conversão</span><b>${conv}%</b><small>${comProp} de ${props.length} ${props.length === 1 ? 'proposta virou' : 'propostas viraram'} venda</small></div>
