@@ -8,6 +8,7 @@ import { baixarCSV, imprimir, periodo, periodoTxt, extratoCSV, extratoHtml, hoje
 import { painelCobrancas } from '/admin/cobrancas.js';
 import { OBJETIVOS, objetivosDaBusca } from '/admin/objetivos.js';
 import { montarSino, textoAbertura, rastreada, quando, itemHTML } from '/admin/atividade.js';
+import { enderecoHTML, lerEndereco, ligarCep, enderecoTexto } from '/admin/endereco.js';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -285,6 +286,7 @@ function aplicarModo() {
 function preencherVenda(c = {}, v = {}) {
   $('#vdNome').value = c.nome || ''; $('#vdDoc').value = c.documento || '';
   $('#vdContato').value = c.contato || ''; $('#vdEmail').value = c.email || '';
+  $('#vdEnd').innerHTML = enderecoHTML('vd', c.endereco, c.ie); ligarCep($('#vdEnd'), 'vd');
   $('#vdOrigem').value = v.origemLead || ''; $('#vdForma').value = v.formaPagamento || 'pix';
   $('#vdFrete').value = v.frete && v.frete.valor ? String(v.frete.valor).replace('.', ',') : '';
   $('#vdFreteDesc').value = (v.frete && v.frete.descricao) || '';
@@ -474,7 +476,7 @@ $('#pedVenda').addEventListener('click', () => {
 
 function corpoVenda() {
   const b = {
-    cliente: { nome: $('#vdNome').value.trim(), documento: $('#vdDoc').value.trim(), contato: $('#vdContato').value.trim(), email: $('#vdEmail').value.trim() },
+    cliente: { nome: $('#vdNome').value.trim(), documento: $('#vdDoc').value.trim(), contato: $('#vdContato').value.trim(), email: $('#vdEmail').value.trim(), ...lerEndereco($('#vdEnd'), 'vd') },
     origemLead: $('#vdOrigem').value.trim(), formaPagamento: $('#vdForma').value,
     frete: { valor: freteVal(), descricao: $('#vdFreteDesc').value.trim() },
     observacao: $('#vdObs').value.trim(),
@@ -645,6 +647,7 @@ function detalheHTML(v) {
     <dl class="vdet__grid">
       <div><dt>CPF ou CNPJ</dt><dd>${esc(v.cliente.documento || 'não informado')}</dd></div>
       <div><dt>Contato</dt><dd>${esc([v.cliente.contato, v.cliente.email].filter(Boolean).join(' · ') || 'não informado')}</dd></div>
+      <div><dt>Endereço</dt><dd>${esc(enderecoTexto(v.cliente.endereco) || 'não informado')}</dd></div>
       <div><dt>Origem do lead</dt><dd>${esc(v.origemLead || 'não informada')}</dd></div>
       <div><dt>Forma de pagamento</dt><dd>${esc(FORMA[v.formaPagamento] || v.formaPagamento || '')}</dd></div>
       <div><dt>Frete</dt><dd>${v.frete && v.frete.valor ? `${brl(v.frete.valor)}${v.frete.descricao ? ' · ' + esc(v.frete.descricao) : ''}` : 'não informado'}</dd></div>

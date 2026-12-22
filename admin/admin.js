@@ -8,6 +8,8 @@ import { baixarCSV, baixarJSON, imprimir, periodo, periodoTxt, extratoCSV, extra
 import { painelCobrancas } from './cobrancas.js';
 import { OBJETIVOS, objetivosDe, objetivosDaBusca } from './objetivos.js';
 import { montarSino, textoAbertura, rastreada } from './atividade.js';
+import { montarTiny } from './tiny.js';
+import { enderecoHTML, lerEndereco, ligarCep } from './endereco.js';
 const OBJ_NOME = Object.fromEntries(OBJETIVOS.map(o => [o.id, o.nome]));
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -1454,6 +1456,8 @@ function renderVendaAdm() {
         <label class="field"><span>E-mail</span><input type="email" id="vaEmail" maxlength="120" value="${esc(c.email || '')}"></label>
         <label class="field field--full"><span>Origem do lead</span><input type="text" id="vaOrigem" maxlength="120" value="${esc(v.origemLead || '')}"></label>
       </div>
+      <h4 class="mt">Endereço <small class="muted">vai na nota fiscal</small></h4>
+      <div id="vaEnd">${enderecoHTML('va', c.endereco, c.ie)}</div>
     </div>
     <div class="dsec">
       <h4>Fórmulas</h4>
@@ -1511,6 +1515,7 @@ function renderVendaAdm() {
       },
     });
   }
+  ligarCep($('#vaEnd'), 'va');
 }
 function ajustarStatusForm() {
   const novo = $('#vaNovo') && $('#vaNovo').value;
@@ -1591,7 +1596,7 @@ $('#vaForm').addEventListener('submit', async e => {
   const frete = $('#vaFrete').value.trim() ? dinheiro($('#vaFrete').value) : 0;
   if (!Number.isFinite(frete) || frete < 0) { $('#vaErr').textContent = 'Valor de frete inválido.'; return; }
   const body = {
-    cliente: { nome: $('#vaNome').value.trim(), documento: $('#vaDoc').value.trim(), contato: $('#vaContato').value.trim(), email: $('#vaEmail').value.trim() },
+    cliente: { nome: $('#vaNome').value.trim(), documento: $('#vaDoc').value.trim(), contato: $('#vaContato').value.trim(), email: $('#vaEmail').value.trim(), ...lerEndereco($('#vaEnd'), 'va') },
     origemLead: $('#vaOrigem').value.trim(), formaPagamento: $('#vaForma').value, vendaInterna: $('#vaInterna').checked,
     frete: { valor: frete, descricao: $('#vaFreteDesc').value.trim() }, observacao: $('#vaObs').value.trim(),
   };
@@ -2119,8 +2124,11 @@ $('#pgForm').addEventListener('submit', async e => {
   pg.data = r.data; renderPagamentosCfg();
   toast('Pagamentos salvos.', 'ok');
 });
+let tinyCard = null;
 async function loadParametros() {
   loadPagamentosCfg();
+  if (!tinyCard) tinyCard = montarTiny({ mount: $('#tinyCard'), api, toast, sessaoExpirou: r => { if (r.status === 401) { showLogin('Sua sessão expirou. Entre de novo.'); return true; } return false; } });
+  tinyCard.carregar();
   const r = await api('/api/admin/comercial?r=parametros');
   if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
   if (!r.ok) return toast(r.data.error || 'Erro ao carregar parâmetros.', 'err');

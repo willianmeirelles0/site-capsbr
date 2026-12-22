@@ -122,7 +122,7 @@ test('preparação: admin, custos, dois vendedores e vendas', async () => {
     set(cookieOf(l), u.usuario.id);
   }
   const nova = async (nome, obs) => {
-    const v = await (await vsend(venA, 'POST', '/api/vendedor/app?r=vendas', { cliente: { nome, documento: CPF, contato: '(54) 99999-0000', email: 'cliente@exemplo.com' }, observacao: obs, itens: [{ codigo: 'C-002', quantidade: 500 }] })).json();
+    const v = await (await vsend(venA, 'POST', '/api/vendedor/app?r=vendas', { cliente: { nome, documento: CPF, contato: '(54) 99999-0000', email: 'cliente@exemplo.com', endereco: { cep: '95010-000', logradouro: 'Rua Sinimbu', numero: '100', bairro: 'Centro', cidade: 'Caxias do Sul', uf: 'RS' } }, observacao: obs, itens: [{ codigo: 'C-002', quantidade: 500 }] })).json();
     assert.equal((await vsend(venA, 'POST', `/api/vendedor/app?r=vendas-status&id=${v.id}`, { acao: 'enviar' })).status, 200);
     return v.id;
   };
@@ -181,7 +181,7 @@ test('LGPD: exporta tudo do mesmo CPF; anonimiza só com as vendas encerradas; v
   assert.equal(r.status, 200);
   assert.equal((await r.json()).vendas, 2);
   const depois = await vd.getVenda(idA);
-  assert.deepEqual(depois.cliente, { nome: vd.ANONIMO, documento: '', contato: '', email: '' });
+  assert.deepEqual(depois.cliente, { nome: vd.ANONIMO, documento: '', contato: '', email: '', endereco: null, ie: '' });
   assert.equal(depois.observacao, '');
   assert.deepEqual(depois.totais, antes.totais);
   assert.deepEqual(depois.resumo, antes.resumo);

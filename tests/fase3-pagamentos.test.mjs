@@ -131,7 +131,7 @@ test('preparação: admin, custos, vendedores e duas vendas enviadas', async () 
     set(cookieOf(await vSession.POST(req('POST', '/api/vendedor/session', { body: { email, senha: 'senha-forte-123' }, headers: VEN }))));
   }
   const nova = async nome => {
-    const v = await (await vsend(venA, 'POST', '/api/vendedor/app?r=vendas', { cliente: { nome, documento: CPF, contato: '(54) 99999-0000', email: 'cliente@exemplo.com' }, itens: [{ codigo: 'C-002', quantidade: 500 }] })).json();
+    const v = await (await vsend(venA, 'POST', '/api/vendedor/app?r=vendas', { cliente: { nome, documento: CPF, contato: '(54) 99999-0000', email: 'cliente@exemplo.com', endereco: { cep: '95010-000', logradouro: 'Rua Sinimbu', numero: '100', bairro: 'Centro', cidade: 'Caxias do Sul', uf: 'RS' } }, itens: [{ codigo: 'C-002', quantidade: 500 }] })).json();
     assert.equal((await vsend(venA, 'POST', `/api/vendedor/app?r=vendas-status&id=${v.id}`, { acao: 'enviar' })).status, 200);
     return v.id;
   };
@@ -319,7 +319,7 @@ test('desfazer recebimento, falha ao criar link e exclusão de venda com pagamen
 
 /* ---------- 4. cancelamento, estorno e vencimento ---------- */
 async function novaVenda(nome) {
-  const v = await (await vsend(venA, 'POST', '/api/vendedor/app?r=vendas', { cliente: { nome, documento: CPF, contato: '(54) 99999-0000' }, itens: [{ codigo: 'C-002', quantidade: 500 }] })).json();
+  const v = await (await vsend(venA, 'POST', '/api/vendedor/app?r=vendas', { cliente: { nome, documento: CPF, contato: '(54) 99999-0000', endereco: { cep: '95010-000', logradouro: 'Rua Sinimbu', numero: '100', bairro: 'Centro', cidade: 'Caxias do Sul', uf: 'RS' } }, itens: [{ codigo: 'C-002', quantidade: 500 }] })).json();
   assert.equal((await vsend(venA, 'POST', `/api/vendedor/app?r=vendas-status&id=${v.id}`, { acao: 'enviar' })).status, 200);
   return v.id;
 }

@@ -33,7 +33,14 @@
    POST ?r=cobranca-estorno { id, data, obs } → registra o estorno feito no app da InfinitePay (ou Pix devolvido)
    POST ?r=cobranca-estorno-desfazer { id }  → desfaz um estorno registrado por engano
    POST ?r=cobranca-consultar { id }  → consulta na InfinitePay um pagamento já confirmado (detecta estorno)
-   O cron diário também confere os estornos dos pagamentos pela InfinitePay.
+   GET  ?r=tiny                       → situação da ligação com o Tiny ERP (nunca devolve tokens)
+   PUT  ?r=tiny { ncm, origem, unidade } → dados fiscais padrão dos produtos enviados ao Tiny
+   POST ?r=tiny-conectar              → endereço do login do Tiny (OAuth)
+   POST ?r=tiny-retorno { code, state } → conclui a ligação (chamado por /admin/tiny-retorno.html)
+   POST ?r=tiny-testar / ?r=tiny-desconectar
+   GET  ?r=tiny-produtos              → catálogo comparado com os produtos do Tiny
+   POST ?r=tiny-produtos { codigos }  → cadastra no Tiny (até 5 por chamada)
+   O cron diário também confere os estornos dos pagamentos pela InfinitePay e renova a ligação com o Tiny.
    Cancelar ou devolver a venda cancela as cobranças em aberto dela. */
 import crypto from 'node:crypto';
 import { guarded, json } from '../_lib/auth.js';
@@ -59,6 +66,10 @@ import {
   registrarRecebimento, desfazerRecebimento, atualizarVenda, cobrancaView, baseUrl, ErroPagamento, SISTEMA, AUTOMATICO,
   registrarEstorno, desfazerEstorno, encerrarCobrancasDaVenda, verificarEstorno, verificarEstornosDoDia,
 } from '../_lib/cobrancas.js';
+import {
+  tinyConfigurado, statusTiny, salvarFiscal, iniciarConexao, concluirConexao, desconectar as desconectarTiny,
+  testarConexao, renovar as renovarTiny, previaProdutos, cadastrarProdutos, ErroTiny,
+} from '../_lib/tiny.js';
 import {
   parseCsv, getPlanilhaCfg, configurarPlanilha, planilhaLigada, googleConfigurado, emailContaServico,
   sincronizar, ErroPlanilha,
@@ -103,16 +114,65 @@ async function cron(req) {
   if (segredo.length < 16) return json({ error: 'CRON_SECRET não configurado.' }, 503);
   if (!crypto.timingSafeEqual(hash(req.headers.get('authorization') || ''), hash(`Bearer ${segredo}`))) return json({ error: 'Não autorizado.' }, 401);
   const estornos = await cronEstornos();
+  const tiny = await cronTiny();
   const cfg = await getPlanilhaCfg();
-  if (!planilhaLigada(cfg) || !cfg.auto) return json({ ok: true, estornos, feito: 'nada na planilha: desligada ou sem sincronização automática' });
+  if (!planilhaLigada(cfg) || !cfg.auto) return json({ ok: true, estornos, tiny, feito: 'nada na planilha: desligada ou sem sincronização automática' });
   try {
     const r = await sincronizar({ aplicar: true, origem: 'automatica' });
     await audit({ ator: { tipo: 'sistema', id: 'cron', nome: 'Sincronização automática' }, acao: 'custos.sincronizar', resultado: r.aplicado ? 'ok' : 'bloqueada',
       alvo: `${r.resumo.alteradas} alteradas, ${r.resumo.novas} novas, ${r.resumo.removidas} removidas`, detalhe: r.bloqueada || '' });
-    return json({ ok: true, estornos, aplicado: r.aplicado, resumo: r.resumo });
+    return json({ ok: true, estornos, tiny, aplicado: r.aplicado, resumo: r.resumo });
   } catch (err) {
     await audit({ ator: { tipo: 'sistema', id: 'cron', nome: 'Sincronização automática' }, acao: 'custos.sincronizar', resultado: 'erro', detalhe: err instanceof ErroPlanilha ? err.message : 'erro interno' });
     if (err instanceof ErroPlanilha) return json({ ok: false, error: err.message }, 200);
+    throw err;
+  }
+}
+
+/** parte do cron: mantém a ligação com o Tiny viva (a renovação vale 1 dia; o cron roda 2 vezes por dia) */
+async function cronTiny() {
+  if (!tinyConfigurado()) return { ligado: false };
+  const st = await statusTiny();
+  if (!st.conectado) return { ligado: false };
+  try { await renovarTiny({ forcar: true }); return { renovado: true }; } catch (err) {
+    await audit({ ator: SISTEMA, acao: 'tiny.renovar', resultado: 'erro', detalhe: err instanceof ErroTiny ? err.message : 'erro interno' });
+    return { renovado: false };
+  }
+}
+
+/** rotas do Tiny ERP (GET, PUT e POST) */
+async function rotaTiny(req, r, body) {
+  try {
+    if (req.method === 'GET' && r === 'tiny') return json(await statusTiny(req));
+    if (req.method === 'GET' && r === 'tiny-produtos') {
+      const { catalog } = await getCatalog();
+      return json(await previaProdutos(catalog));
+    }
+    if (req.method === 'PUT' && r === 'tiny') {
+      const res = await salvarFiscal(body);
+      if (res.error) return json({ error: res.error }, 422);
+      await audit({ ator: ADMIN, acao: 'tiny.fiscal', alvo: `NCM ${res.cfg.ncm}, origem ${res.cfg.origem}, ${res.cfg.unidade}` });
+      return json(await statusTiny(req));
+    }
+    if (req.method !== 'POST') return null;
+    if (r === 'tiny-conectar') return json({ url: await iniciarConexao(req) });
+    if (r === 'tiny-retorno') {
+      const { conta } = await concluirConexao(req, body);
+      await audit({ ator: ADMIN, acao: 'tiny.conectar', alvo: (conta && (conta.fantasia || conta.razaoSocial)) || 'Tiny' });
+      return json(await statusTiny(req));
+    }
+    if (r === 'tiny-testar') { await testarConexao(); return json(await statusTiny(req)); }
+    if (r === 'tiny-desconectar') { await desconectarTiny(); await audit({ ator: ADMIN, acao: 'tiny.desconectar', alvo: 'Tiny' }); return json(await statusTiny(req)); }
+    if (r === 'tiny-produtos') {
+      const { catalog } = await getCatalog();
+      const res = await cadastrarProdutos(catalog, body.codigos);
+      const ok = res.resultados.filter(x => x.ok && !x.jaExistia).length, erros = res.resultados.filter(x => !x.ok).length;
+      if (ok || erros) await audit({ ator: ADMIN, acao: 'tiny.produtos', resultado: erros ? 'parcial' : 'ok', alvo: `${ok} cadastrados${erros ? `, ${erros} com erro` : ''}` });
+      return json(res);
+    }
+    return null;
+  } catch (err) {
+    if (err instanceof ErroTiny) return json({ error: err.message, codigo: err.codigo || '' }, err.status || 502);
     throw err;
   }
 }
@@ -232,6 +292,7 @@ const RESOLVER = { proposta: getProposta, venda: getVenda, cobranca: getCobranca
 const getAdmin = guarded(async req => {
   const r = rota(req);
   if (r === 'atividade') return json(await montarFeed({ quem: 'admin', limite: 40, resolver: RESOLVER }));
+  if (r.startsWith('tiny')) { const t = await rotaTiny(req, r, null); if (t) return t; }
   if (r === 'custos') return json(await painelCustos());
   if (r === 'planilha') return json(await infoPlanilha());
   if (r === 'parametros') return json({ params: await getParams(), fornecedores: FORNECEDORES });
@@ -289,6 +350,7 @@ export const PUT = guarded(async req => {
   const r = rota(req);
   const body = await readBody(req);
   if (!body || typeof body !== 'object') return json({ error: 'JSON inválido.' }, 400);
+  if (r.startsWith('tiny')) { const t = await rotaTiny(req, r, body); if (t) return t; }
   if (r === 'custos') {
     if (!body.itens || typeof body.itens !== 'object') return json({ error: 'Envie a tabela de custos.' }, 422);
     let itensNovos = body.itens;
@@ -353,6 +415,7 @@ export const POST = guarded(async req => {
   const r = rota(req);
   const body = await readBody(req);
   if (!body || typeof body !== 'object') return json({ error: 'JSON inválido.' }, 400);
+  if (r.startsWith('tiny')) { const t = await rotaTiny(req, r, body); if (t) return t; }
   if (r === 'atividade-lida') { await marcarLido('admin', typeof body.ate === 'string' && body.ate ? body.ate : undefined); return json({ ok: true }); }
 
   if (r === 'importar') {

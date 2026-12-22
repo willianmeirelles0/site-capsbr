@@ -176,7 +176,7 @@ test('vendedor cria rascunho, não envia sem CPF/CNPJ válido e envia com ele; c
   r = await vsend(venA, 'PUT', `/api/vendedor/app?r=vendas&id=${idA}`, { cliente: { nome: 'Marca Boa Ltda', contato: '(54) 99999-0000', documento: '111.111.111-11' } });
   r = await vsend(venA, 'POST', `/api/vendedor/app?r=vendas-status&id=${idA}`, { acao: 'enviar' });
   assert.equal(r.status, 409, 'CPF inválido');
-  await vsend(venA, 'PUT', `/api/vendedor/app?r=vendas&id=${idA}`, { cliente: { nome: 'Marca Boa Ltda', contato: '(54) 99999-0000', documento: '52998224725' } });
+  await vsend(venA, 'PUT', `/api/vendedor/app?r=vendas&id=${idA}`, { cliente: { nome: 'Marca Boa Ltda', contato: '(54) 99999-0000', documento: '52998224725', endereco: { cep: '95010-000', logradouro: 'Rua Sinimbu', numero: '100', bairro: 'Centro', cidade: 'Caxias do Sul', uf: 'RS' } } });
   r = await vsend(venA, 'POST', `/api/vendedor/app?r=vendas-status&id=${idA}`, { acao: 'enviar' });
   assert.equal(r.status, 200);
   v = await r.json();
@@ -255,9 +255,9 @@ test('admin leva a venda até quitado; comissão liberada no calendário; pagame
 });
 
 test('desconto acima do automático na venda: pendente, não envia; admin aprova; vendedor envia', async () => {
-  let r = await vsend(venA, 'POST', '/api/vendedor/app?r=vendas', { cliente: { nome: 'Outra Marca', documento: CNPJ, contato: 'x@y.com' }, itens: [{ codigo: 'C-004', quantidade: 500, descontoPct: 9 }] });
+  let r = await vsend(venA, 'POST', '/api/vendedor/app?r=vendas', { cliente: { nome: 'Outra Marca', documento: CNPJ, contato: 'x@y.com', endereco: { cep: '95010-000', logradouro: 'Rua Sinimbu', numero: '100', bairro: 'Centro', cidade: 'Caxias do Sul', uf: 'RS' } }, itens: [{ codigo: 'C-004', quantidade: 500, descontoPct: 9 }] });
   assert.equal(r.status, 422, 'exige justificativa');
-  r = await vsend(venA, 'POST', '/api/vendedor/app?r=vendas', { cliente: { nome: 'Outra Marca', documento: CNPJ, contato: 'x@y.com' }, itens: [{ codigo: 'C-004', quantidade: 500, descontoPct: 9 }], justificativa: 'Fecha hoje' });
+  r = await vsend(venA, 'POST', '/api/vendedor/app?r=vendas', { cliente: { nome: 'Outra Marca', documento: CNPJ, contato: 'x@y.com', endereco: { cep: '95010-000', logradouro: 'Rua Sinimbu', numero: '100', bairro: 'Centro', cidade: 'Caxias do Sul', uf: 'RS' } }, itens: [{ codigo: 'C-004', quantidade: 500, descontoPct: 9 }], justificativa: 'Fecha hoje' });
   const v = await r.json();
   assert.equal(v.aprovacao.status, 'pendente');
   assert.equal((await vsend(venA, 'POST', `/api/vendedor/app?r=vendas-status&id=${v.id}`, { acao: 'enviar' })).status, 409);

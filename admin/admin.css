@@ -443,3 +443,26 @@ input:focus,select:focus,textarea:focus{border-color:var(--teal);box-shadow:0 0 
 @media (max-width:640px){
   .atv__panel{position:fixed;left:12px;right:auto;top:68px;width:calc(100vw - 24px);max-height:calc(100vh - 90px)}
 }
+
+/* Tiny ERP (Parâmetros) */
+.tiny-st{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fbfaf6;margin-top:4px}
+.tiny-st div{display:flex;flex-direction:column;gap:2px}
+.tiny-st small{color:var(--muted);font-size:12.5px}
+.tiny-st--ok{background:var(--green-soft);border-color:#cfe3dc}
+.tiny-sum{display:flex;gap:18px;flex-wrap:wrap;font-size:13.5px}
+.tiny-log{list-style:none;margin:10px 0 0;padding:8px 12px;border:1px dashed var(--line);border-radius:10px;font-size:12.5px;max-height:180px;overflow:auto}
+.tiny-log li{padding:2px 0}
+.tiny-log li.err{color:var(--red)}
+.table .c-chk{width:36px;text-align:center}
+.table .c-chk input{width:16px;height:16px;accent-color:var(--teal)}
+#tinyCard code{font-size:12px;background:#f3f1ec;padding:2px 6px;border-radius:6px;word-break:break-all}
+
+/* endereço do cliente na venda */
+.end-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px 14px;margin:6px 0 4px}
+.end-grid .end-cep{grid-column:span 2}.end-grid .end-logradouro{grid-column:span 3}.end-grid .end-numero{grid-column:span 1}
+.end-grid .end-complemento{grid-column:span 2}.end-grid .end-bairro{grid-column:span 2}.end-grid .end-cidade{grid-column:span 2}
+.end-grid .end-uf{grid-column:span 2}.end-grid .end-ie{grid-column:span 4}
+.end-msg{color:var(--amber)}
+@media (max-width:640px){.end-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.end-grid>*{grid-column:span 2!important}.end-grid .end-numero,.end-grid .end-complemento{grid-column:span 1!important}}
+#tinyCard .acts{display:flex;flex-wrap:wrap;gap:8px}
+#tinyCard .card__head{flex-wrap:wrap}

@@ -11,7 +11,8 @@
    - Desconto acima do automático vai para aprovação, como nas propostas.
 
    Dados do cliente pertencem à CapsBR. O vendedor vê o documento mascarado
-   depois que a venda sai do rascunho. */
+   depois que a venda sai do rascunho, e o endereço (exigido pela nota fiscal)
+   só enquanto a venda ainda pode ser corrigida; depois, só cidade e UF. */
 import crypto from 'node:crypto';
 import { clean } from '../../admin/validate.js';
 import { kvGet, kvSet, kvDel, kvSadd, kvSrem, kvSmembers } from './store.js';
@@ -70,12 +71,29 @@ export function mascararDocumento(s) {
   if (d.length === 14) return `**.${d.slice(2, 5)}.***/****-${d.slice(12)}`;
   return d ? '***' : '';
 }
-function parseCliente(c = {}) {
+export const UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
+export const formatarCep = s => { const d = digitos(s).slice(0, 8); return d.length === 8 ? `${d.slice(0, 5)}-${d.slice(5)}` : d; };
+function parseEndereco(e) {
+  if (!e || typeof e !== 'object') return null;
+  const uf = clean(e.uf, 2).toUpperCase();
+  const out = {
+    cep: formatarCep(e.cep), logradouro: clean(e.logradouro, 120), numero: clean(e.numero, 20), complemento: clean(e.complemento, 60),
+    bairro: clean(e.bairro, 60), cidade: clean(e.cidade, 60), uf: UFS.includes(uf) ? uf : '',
+  };
+  return Object.values(out).some(Boolean) ? out : null;
+}
+/** inscrição estadual: só dígitos, ou ISENTO */
+const parseIe = s => { const t = clean(s, 20).toUpperCase(); return /ISENT/.test(t) ? 'ISENTO' : digitos(t).slice(0, 14); };
+export const enderecoCompleto = e => !!(e && digitos(e.cep).length === 8 && e.logradouro && e.numero && e.bairro && e.cidade && UFS.includes(e.uf));
+/** c: dados enviados; anterior: cliente já salvo (endereço e IE ausentes no envio continuam como estavam) */
+function parseCliente(c = {}, anterior = {}) {
   return {
     nome: clean(c.nome, 120),
     documento: formatarDocumento(clean(c.documento, 20)),
     contato: clean(c.contato, 80),
     email: clean(c.email, 120).toLowerCase(),
+    endereco: c.endereco !== undefined ? parseEndereco(c.endereco) : (anterior.endereco || null),
+    ie: c.ie !== undefined ? parseIe(c.ie) : (anterior.ie || ''),
   };
 }
 const parseFrete = (f = {}) => {
@@ -101,7 +119,7 @@ export function montarVenda({ existing, body, ator, catalog, custos, params, pro
     id: newId(), status: 'rascunho', vendedorId: ator.id, vendedorNome: ator.nome,
     propostaId: proposta ? proposta.id : null, historico: [{ status: 'rascunho', em: now, por: ator }], datas: { criadaEm: now },
   };
-  if (body.cliente !== undefined || !existing) doc.cliente = parseCliente(body.cliente || (proposta ? { nome: proposta.cliente } : {}));
+  if (body.cliente !== undefined || !existing) doc.cliente = parseCliente(body.cliente || (proposta ? { nome: proposta.cliente } : {}), (existing && existing.cliente) || {});
   if (body.origemLead !== undefined || !existing) doc.origemLead = clean(body.origemLead, 120);
   if (body.frete !== undefined || !existing) doc.frete = parseFrete(body.frete);
   if (body.formaPagamento !== undefined || !existing) doc.formaPagamento = FORMAS[body.formaPagamento] ? body.formaPagamento : (doc.formaPagamento || 'pix');
@@ -140,6 +158,7 @@ export function pendenciasParaEnviar(doc) {
   if (doc.aprovacao && doc.aprovacao.status === 'recusada') p.push('O desconto foi recusado. Ajuste o desconto e salve de novo.');
   if (!documentoValido(doc.cliente.documento)) p.push('Informe um CPF ou CNPJ válido do cliente.');
   if (!doc.cliente.contato && !doc.cliente.email) p.push('Informe um telefone ou e-mail do cliente.');
+  if (!enderecoCompleto(doc.cliente.endereco)) p.push('Informe o endereço completo do cliente (CEP, rua, número, bairro, cidade e UF). A nota fiscal exige.');
   return p;
 }
 
@@ -198,7 +217,7 @@ export function vendasDoTitular(venda, todas) {
 /** troca os dados pessoais do cliente; valores, datas e comissão continuam iguais */
 export function anonimizarVenda(doc, quando = new Date().toISOString()) {
   const out = JSON.parse(JSON.stringify(doc));
-  out.cliente = { nome: ANONIMO, documento: '', contato: '', email: '' };
+  out.cliente = { nome: ANONIMO, documento: '', contato: '', email: '', endereco: null, ie: '' };
   out.observacao = '';
   out.anonimizadaEm = quando;
   return out;
@@ -209,11 +228,17 @@ const CAMPOS_LINHA = ['codigo', 'titulo', 'quantidade', 'rotulo', 'descontoPct',
 const so = (o, campos) => Object.fromEntries(campos.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
 
 /** o vendedor vê a própria venda: sem dados internos e com o documento mascarado fora do rascunho */
+const CORRIGIVEL = ['rascunho', 'aguardando_sinal', 'sinal_pago', 'em_producao'];
 export function vendaParaVendedor(doc, { comissao } = {}) {
   const c = doc.cliente || {};
+  const corrigivel = CORRIGIVEL.includes(doc.status);
   return {
     id: doc.id, status: doc.status, propostaId: doc.propostaId || null,
-    cliente: { nome: c.nome, contato: c.contato, email: c.email, documento: doc.status === 'rascunho' ? c.documento : mascararDocumento(c.documento) },
+    cliente: {
+      nome: c.nome, contato: c.contato, email: c.email, documento: doc.status === 'rascunho' ? c.documento : mascararDocumento(c.documento),
+      endereco: c.endereco ? (corrigivel ? c.endereco : { cidade: c.endereco.cidade, uf: c.endereco.uf }) : null,
+      ie: corrigivel ? (c.ie || '') : (c.ie ? '***' : ''),
+    },
     origemLead: doc.origemLead, formaPagamento: doc.formaPagamento, vendaInterna: !!doc.vendaInterna, observacao: doc.observacao || '',
     frete: doc.frete, itens: doc.itens,
     linhas: ((doc.resumo && doc.resumo.linhas) || []).map(l => so(l, CAMPOS_LINHA)),

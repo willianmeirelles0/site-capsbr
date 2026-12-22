@@ -148,12 +148,29 @@
           "value": "frame-ancestors 'self'"
         }
       ]
+    },
+    {
+      "source": "/admin/tiny-retorno.html",
+      "headers": [
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        }
+      ]
     }
   ],
   "crons": [
     {
       "path": "/api/admin/comercial?r=cron",
       "schedule": "17 9 * * *"
+    },
+    {
+      "path": "/api/admin/comercial?r=cron",
+      "schedule": "17 21 * * *"
     }
   ]
 }
