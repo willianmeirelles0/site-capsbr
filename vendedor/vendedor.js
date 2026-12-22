@@ -7,7 +7,7 @@
 import { baixarCSV, imprimir, periodo, periodoTxt, extratoCSV, extratoHtml, hojeArquivo } from '/admin/relatorio.js';
 import { painelCobrancas } from '/admin/cobrancas.js';
 import { OBJETIVOS, objetivosDaBusca } from '/admin/objetivos.js';
-import { montarSino, textoAbertura, rastreada } from '/admin/atividade.js';
+import { montarSino, textoAbertura, rastreada, quando, itemHTML } from '/admin/atividade.js';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -50,17 +50,16 @@ function showApp(user) {
   $('#app').hidden = false;
   $('#userName').textContent = user.nome;
   $('#hello').textContent = `Olá, ${user.nome.split(/\s+/)[0]}!`;
+  vs.nome = user.nome;
   loadCatalogo();
-  if (!sino) sino = montarSino({ mount: $('#sinoBox'), api, rota: '/api/vendedor/app', onItem: abrirAviso });
+  tab('painel');
+  if (!sino) sino = montarSino({ mount: $('#sinoBox'), api, rota: '/api/vendedor/app', onItem: abrirAviso, onFeed: f => { painel.feed = f; renderFeedPainel(); } });
 }
 let sino = null;
 /* aviso do sininho: leva à proposta ou à venda */
 function abrirAviso(it) {
   if (it.tipo === 'proposta.aberta') { tab('propostas'); return; }
-  if (!it.vendaId) return;
-  vs.aberta = it.vendaId; tab('vendas');
-  let n = 0;
-  const t = setInterval(() => { const d = $('#vDet'); if ((d && !d.hidden) || ++n > 30) { clearInterval(t); if (d && !d.hidden) d.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, 100);
+  if (it.vendaId) abrirVendaNoPainel(it.vendaId);
 }
 
 async function boot() {
@@ -102,7 +101,7 @@ $('#pwForm').addEventListener('submit', async e => {
   $('#pwOk').hidden = false;
   $('#pwAvancar').focus();
 });
-$('#pwAvancar').addEventListener('click', () => { $('#pwOk').hidden = true; tab('formulas'); });
+$('#pwAvancar').addEventListener('click', () => { $('#pwOk').hidden = true; tab('painel'); });
 
 
 /* ---------- abas ---------- */
@@ -110,6 +109,7 @@ function tab(name) {
   if (name !== 'conta') $('#pwOk').hidden = true;
   $$('#tabs button').forEach(b => b.classList.toggle('is-active', b.dataset.tab === name));
   $$('.vtab').forEach(v => { v.hidden = v.dataset.tab !== name; });
+  if (name === 'painel') loadPainel();
   if (name === 'propostas') loadPropostas();
   if (name === 'vendas') loadVendas();
   window.scrollTo(0, 0);
@@ -346,28 +346,59 @@ const SITU = {
 };
 let props = [];
 async function loadPropostas() {
-  $('#propBody').innerHTML = '<tr><td colspan="6" class="muted">Carregando…</td></tr>';
-  const r = await api('/api/vendedor/app?r=propostas').catch(() => ({ ok: false, data: {} }));
-  if (sessaoExpirou(r)) return;
-  if (!r.ok) { $('#propBody').innerHTML = `<tr><td colspan="6" class="err">${esc(r.data.error || 'Erro ao carregar.')}</td></tr>`; return; }
+  if (!props.length) $('#propCards').innerHTML = '<p class="muted">Carregando…</p>';
+  const [r, rv] = await Promise.all([api('/api/vendedor/app?r=propostas'), vs.vendas.length ? null : api('/api/vendedor/app?r=vendas')].map(p => p && p.catch(() => ({ ok: false, data: {} }))));
+  if (sessaoExpirou(r) || (rv && sessaoExpirou(rv))) return;
+  if (!r.ok) { $('#propCards').innerHTML = `<p class="err">${esc(r.data.error || 'Erro ao carregar.')}</p>`; return; }
   props = r.data.propostas || [];
-  $('#propEmpty').hidden = props.length > 0;
-  $('#propBody').innerHTML = props.map(p => `<tr data-id="${esc(p.id)}">
-    <td><b>${esc(p.cliente || '(sem nome)')}</b><br><small class="muted">${p.formulas} ${p.formulas === 1 ? 'fórmula' : 'fórmulas'}</small>${p.abertura ? `<br><span class="abt">${esc(textoAbertura(p.abertura, { nome: 'Cliente abriu' }))}</span>` : (p.linkLiberado && rastreada(p.criadoEm) ? '<br><span class="abt abt--nao">Cliente ainda não abriu</span>' : '')}</td>
-    <td>${SITU[p.status] || esc(p.status)}${p.aprovacao && p.aprovacao.nota ? `<br><small class="muted">CapsBR: ${esc(p.aprovacao.nota)}</small>` : ''}</td>
-    <td class="num">${p.totais ? brl(p.totais.total) : ''}</td>
-    <td class="num">${p.totais ? brl(p.totais.comissao) : ''}</td>
-    <td>${p.atualizadoEm ? new Date(p.atualizadoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''}</td>
-    <td><div class="acts">
-      ${p.linkLiberado ? `<button class="btn btn--sm btn--ghost" data-vender="${esc(p.id)}" title="O cliente fechou: registrar a venda">Registrar venda</button>` : ''}
-      ${p.linkLiberado ? `<button class="icon-btn" data-copy="${esc(linkDe(p.id))}" title="Copiar link">⎘</button><a class="icon-btn" href="${esc(linkDe(p.id))}&interno=1" target="_blank" rel="noopener" title="Abrir">↗</a>` : ''}
-      <button class="icon-btn" data-ed="${esc(p.id)}" title="Editar">✎</button>
-      <button class="icon-btn icon-btn--del" data-del="${esc(p.id)}" title="Excluir">🗑</button>
-    </div></td></tr>`).join('');
+  if (rv && rv.ok) vs.vendas = rv.data.vendas || [];
+  renderPropostas();
 }
+// etapa da proposta: virou venda, link ativo, aguardando aprovação ou desconto recusado
+const vendaDaProposta = id => vs.vendas.find(v => v.propostaId === id && !ENCERRADA(v.status));
+const etapaProp = p => (vendaDaProposta(p.id) ? 'virou' : p.status === 'pendente' ? 'pendente' : p.status === 'recusada' ? 'recusada' : 'ativa');
+const ETAPA_PROP = { ativa: 'Link ativo', pendente: 'Aguardando aprovação', recusada: 'Desconto recusado', virou: 'Virou venda' };
+function proxPropTxt(p) {
+  const e = etapaProp(p);
+  if (e === 'virou') return 'Acompanhe pela venda em Minhas vendas.';
+  if (e === 'pendente') return 'A CapsBR está avaliando o desconto. O link abre depois da aprovação.';
+  if (e === 'recusada') return 'Ajuste o desconto e salve de novo.';
+  if (p.abertura) return p.abertura.total > 1 ? `O cliente já abriu ${p.abertura.total} vezes. Hora de chamar e fechar.` : 'O cliente abriu a proposta. Hora de chamar e tirar dúvidas.';
+  return rastreada(p.criadoEm) ? 'O cliente ainda não abriu. Reenvie o link pelo WhatsApp.' : 'Acompanhe o cliente.';
+}
+const pf = { etapa: '', q: '' };
+function renderPropostas() {
+  const q = (pf.q || '').trim().toLowerCase();
+  const cont = k => props.filter(p => etapaProp(p) === k).length;
+  $('#propFiltro').innerHTML = [['', 'Todas', props.length], ...Object.keys(ETAPA_PROP).map(k => [k, ETAPA_PROP[k], cont(k)]).filter(x => x[2])]
+    .map(([k, l, n]) => `<button type="button" class="fchip${k ? ' fchip--p' + k : ''}${pf.etapa === k ? ' is-on' : ''}" data-pf="${k}">${esc(l)}<sup>${n}</sup></button>`).join('');
+  const list = props.filter(p => (!pf.etapa || etapaProp(p) === pf.etapa) && (!q || String(p.cliente || '').toLowerCase().includes(q)));
+  $('#propEmpty').hidden = props.length > 0;
+  $('#propCards').innerHTML = list.length ? list.map(p => {
+    const e = etapaProp(p), v = vendaDaProposta(p.id);
+    return `<article class="vc pstg--${e}" data-id="${esc(p.id)}">
+      <div class="vc__head vc__head--static">
+        <span class="vc__main"><b class="vc__nome">${esc(p.cliente || '(sem nome)')}</b><small>${p.formulas} ${p.formulas === 1 ? 'fórmula' : 'fórmulas'} · atualizada ${esc(quando(p.atualizadoEm))}</small></span>
+        <span class="vc__val"><b>${p.totais ? brl(p.totais.total) : ''}</b><small>${p.totais ? 'comissão ' + brl(p.totais.comissao) : ''}</small></span>
+      </div>
+      <div class="vc__meta"><span class="pill2">${esc(ETAPA_PROP[e])}</span>${p.abertura ? `<span class="abt">${esc(textoAbertura(p.abertura, { nome: 'Cliente abriu' }))}</span>` : (p.linkLiberado && rastreada(p.criadoEm) && e === 'ativa' ? '<span class="abt abt--nao">Cliente ainda não abriu</span>' : '')}</div>
+      <p class="vc__next">${esc(proxPropTxt(p))}${p.aprovacao && p.aprovacao.nota ? ` CapsBR: ${esc(p.aprovacao.nota)}` : ''}</p>
+      <div class="vc__acts">
+        ${v ? `<button class="btn btn--sm btn--ghost" data-irvenda="${esc(v.id)}">Ver a venda</button>` : ''}
+        ${p.linkLiberado && !v ? `<button class="btn btn--sm btn--primary" data-vender="${esc(p.id)}" title="O cliente fechou: registrar a venda">Registrar venda</button>` : ''}
+        ${p.linkLiberado ? `<button class="btn btn--sm btn--ghost" data-copy="${esc(linkDe(p.id))}">Copiar link</button><a class="btn btn--sm btn--ghost" href="${esc(linkDe(p.id))}&interno=1" target="_blank" rel="noopener">Abrir</a>` : ''}
+        <button class="btn btn--sm btn--ghost" data-ed="${esc(p.id)}">Editar</button>
+        <button class="btn btn--sm btn--danger-ghost" data-del="${esc(p.id)}">Excluir</button>
+      </div>
+    </article>`;
+  }).join('') : (props.length ? '<p class="empty">Nenhuma proposta neste filtro.</p>' : '');
+}
+$('#propFiltro').addEventListener('click', e => { const b = e.target.closest('[data-pf]'); if (!b) return; pf.etapa = b.dataset.pf; renderPropostas(); });
+$('#propQ').addEventListener('input', e => { pf.q = e.target.value; renderPropostas(); });
 $('#propReload').addEventListener('click', loadPropostas);
-$('#propBody').addEventListener('click', async e => {
-  const ed = e.target.closest('[data-ed]'), del = e.target.closest('[data-del]'), vend = e.target.closest('[data-vender]');
+$('#propCards').addEventListener('click', async e => {
+  const ed = e.target.closest('[data-ed]'), del = e.target.closest('[data-del]'), vend = e.target.closest('[data-vender]'), irv = e.target.closest('[data-irvenda]');
+  if (irv) { abrirVendaNoPainel(irv.dataset.irvenda); return; }
   if (vend) {
     const r = await api(`/api/vendedor/app?r=propostas&id=${encodeURIComponent(vend.dataset.vender)}`);
     if (sessaoExpirou(r)) return;
@@ -487,17 +518,16 @@ $('#pedEnviar').addEventListener('click', async () => {
   const v = await acaoVenda(doc.id, 'enviar'); if (!v) return;
   toast('Venda enviada para a CapsBR.', 'ok');
   limparPedido();
-  vs.aberta = v.id;
-  tab('vendas');
+  abrirVendaNoPainel(v.id);
 });
 
-const vs = { vendas: [], conta: null, aberta: null };
+const vs = { vendas: [], conta: null, aberta: null, filtro: '', q: '' };
 async function loadVendas() {
   const [a, b] = await Promise.all([api('/api/vendedor/app?r=vendas'), api('/api/vendedor/app?r=comissoes')].map(p => p.catch(() => ({ ok: false, data: {} }))));
   if (sessaoExpirou(a) || sessaoExpirou(b)) return;
   if (!a.ok || !b.ok) { $('#vSum').innerHTML = `<p class="err">${esc(a.data.error || b.data.error || 'Erro ao carregar.')}</p>`; return; }
   vs.vendas = a.data.vendas || []; vs.conta = b.data;
-  renderConta(); renderVendas(); renderDetalhe();
+  renderConta(); renderVendas();
   loadExtrato();
 }
 $('#vReload').addEventListener('click', loadVendas);
@@ -536,30 +566,77 @@ function recebidoTxt(v) {
   if (!p || v.status === 'rascunho' || (!p.recebido && !p.pendentes)) return '';
   return `<br><small class="${p.pagoIntegral ? 'cob-rec is-ok' : 'cob-rec'}">${p.pagoIntegral ? 'pago por inteiro' : `recebido ${brl(p.recebido)}`}</small>`;
 }
-function renderVendas() {
-  $('#vEmpty').hidden = vs.vendas.length > 0;
-  $('#vBody').innerHTML = vs.vendas.map(v => `<tr data-id="${esc(v.id)}">
-    <td><b>${esc(v.cliente.nome || '(sem nome)')}</b><br><small class="muted">${v.itens.length} ${v.itens.length === 1 ? 'fórmula' : 'fórmulas'}</small></td>
-    <td>${stPill(v.status)}${v.aprovacao && v.aprovacao.status === 'pendente' ? '<br><small class="muted">desconto em aprovação</small>' : v.aprovacao && v.aprovacao.status === 'recusada' ? '<br><small class="err">desconto recusado</small>' : ''}</td>
-    <td class="num">${brl(v.totais.total)}${recebidoTxt(v)}</td>
-    <td class="num">${comissaoTxt(v)}</td>
-    <td>${dhBR(v.datas.atualizadaEm)}</td>
-    <td><div class="acts"><button class="btn btn--sm btn--ghost" data-ver="${esc(v.id)}">Ver</button></div></td></tr>`).join('');
+const ETAPAS = ['rascunho', 'aguardando_sinal', 'sinal_pago', 'em_producao', 'faturado', 'quitado'];
+const ATIVAS = ['rascunho', 'aguardando_sinal', 'sinal_pago', 'em_producao', 'faturado'];
+const ultimoMov = v => (v.historico && v.historico.length ? v.historico[v.historico.length - 1].em : (v.datas && v.datas.atualizadaEm)) || '';
+const diasDesde = iso => (iso ? Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 864e5)) : 0);
+const diasTxt = n => (n === 0 ? 'movimentada hoje' : n === 1 ? 'parada há 1 dia' : `parada há ${n} dias`);
+/** trilha de etapas: rascunho até quitado (cancelada fica vermelha) */
+function trilha(status) {
+  const enc = ENCERRADA(status), idx = ETAPAS.indexOf(status);
+  return `<span class="trilha${enc ? ' is-enc' : ''}" title="${enc ? esc(STN[status]) : `Etapa ${idx + 1} de ${ETAPAS.length}: ${esc(STN[status])}`}">${ETAPAS.map((e, i) => `<i class="${enc || i <= idx ? 'on' : ''}"></i>`).join('')}</span>`;
 }
-$('#vBody').addEventListener('click', e => {
-  const b = e.target.closest('[data-ver]'); if (!b) return;
-  vs.aberta = b.dataset.ver; renderDetalhe();
-  $('#vDet').scrollIntoView({ behavior: 'smooth', block: 'start' });
-});
-function renderDetalhe() {
-  const box = $('#vDet'), v = vs.vendas.find(x => x.id === vs.aberta);
-  if (!v) { box.hidden = true; vs.aberta = null; return; }
-  box.hidden = false;
+/** o que fazer agora com esta venda */
+function proximaAcao(v) {
+  const p = v.pagamento || {};
+  switch (v.status) {
+    case 'rascunho': return v.pendencias && v.pendencias.length ? 'Complete os dados do cliente e envie para a CapsBR.' : 'Tudo pronto: envie a venda para a CapsBR.';
+    case 'aguardando_sinal':
+      if (p.pendentes) return 'Link do sinal enviado. Se o cliente demorar, lembre pelo WhatsApp.';
+      if (p.expiradas) return 'O link do sinal venceu. Gere um link novo.';
+      return 'Gere o link do sinal e envie ao cliente.';
+    case 'sinal_pago': return 'Sinal pago. A CapsBR inicia a produção.';
+    case 'em_producao': return 'Em produção. Mantenha o cliente informado do prazo.';
+    case 'faturado':
+      if (p.pagoIntegral) return 'Pago por inteiro. Aguardando a compensação para liberar a comissão.';
+      if (p.pendentes) return `Link do saldo enviado (${brl(p.saldo)}). Acompanhe o pagamento.`;
+      return `Cobre o saldo de ${brl(p.saldo)}.`;
+    case 'quitado': return 'Venda concluída.';
+    default: return v.motivo ? `Motivo: ${v.motivo}` : 'Venda encerrada.';
+  }
+}
+const grupoVenda = s => (ENCERRADA(s) ? 'encerradas' : s);
+function renderVendas() {
+  const q = (vs.q || '').trim().toLowerCase();
+  const cont = k => vs.vendas.filter(v => (k === 'andamento' ? ATIVAS.includes(v.status) : grupoVenda(v.status) === k)).length;
+  const chips = [['', 'Todas', vs.vendas.length], ['andamento', 'Em andamento', cont('andamento')], ...ETAPAS.map(k => [k, STN[k], cont(k)]), ['encerradas', 'Canceladas', cont('encerradas')]]
+    .filter(([k, , n]) => !k || n);
+  $('#vFiltro').innerHTML = chips.map(([k, l, n]) => `<button type="button" class="fchip${k ? ' fchip--' + k : ''}${vs.filtro === k ? ' is-on' : ''}" data-vf="${k}">${esc(l)}<sup>${n}</sup></button>`).join('');
+  const passa = v => (!vs.filtro || (vs.filtro === 'andamento' ? ATIVAS.includes(v.status) : grupoVenda(v.status) === vs.filtro))
+    && (!q || [v.cliente.nome, ...v.linhas.map(l => l.codigo + ' ' + (l.titulo || ''))].join(' ').toLowerCase().includes(q));
+  const list = vs.vendas.filter(passa);
+  if (vs.aberta && !vs.vendas.some(v => v.id === vs.aberta)) vs.aberta = null;
+  $('#vEmpty').hidden = vs.vendas.length > 0;
+  $('#vCards').innerHTML = list.length ? list.map(v => {
+    const open = vs.aberta === v.id, l = lancDaVenda(v.id);
+    const com = v.vendaInterna ? 'venda interna' : ENCERRADA(v.status) && !(l && l.pago) ? 'sem comissão' : `comissão ${brl(v.totais.comissao)}`;
+    const dias = diasDesde(ultimoMov(v));
+    return `<article class="vc stg--${esc(v.status)}${open ? ' is-open' : ''}" id="vc-${esc(v.id)}">
+      <button type="button" class="vc__head" data-vtoggle="${esc(v.id)}" aria-expanded="${open}">
+        <span class="vc__main"><b class="vc__nome">${esc(v.cliente.nome || '(sem nome)')}</b><small>${v.itens.length} ${v.itens.length === 1 ? 'fórmula' : 'fórmulas'} · ${esc(v.linhas.map(x => x.codigo).join(', '))}</small></span>
+        <span class="vc__val"><b>${brl(v.totais.total)}</b><small>${esc(com)}</small></span>
+        <span class="vc__chev" aria-hidden="true"></span>
+      </button>
+      <div class="vc__meta">${stPill(v.status)}${trilha(v.status)}${ATIVAS.includes(v.status) ? `<span class="vc__dias${dias >= 7 ? ' is-late' : ''}">${diasTxt(dias)}</span>` : ''}${recebidoTxt(v).replace('<br>', '')}</div>
+      <p class="vc__next">${esc(proximaAcao(v))}${v.aprovacao && v.aprovacao.status === 'pendente' ? ' Desconto em aprovação.' : v.aprovacao && v.aprovacao.status === 'recusada' ? ' Desconto recusado.' : ''}</p>
+      ${open ? `<div class="vc__det">${detalheHTML(v)}</div>` : ''}
+    </article>`;
+  }).join('') : (vs.vendas.length ? '<p class="empty">Nenhuma venda neste filtro.</p>' : '');
+  if (vs.aberta) { const box = document.getElementById('vc-' + vs.aberta), v = vs.vendas.find(x => x.id === vs.aberta); if (box && v) montarCobranca(box, v); }
+}
+$('#vFiltro').addEventListener('click', e => { const b = e.target.closest('[data-vf]'); if (!b) return; vs.filtro = b.dataset.vf; renderVendas(); });
+$('#vQ').addEventListener('input', e => { vs.q = e.target.value; renderVendas(); });
+/** abre uma venda (do painel, de um aviso ou de uma proposta) */
+function abrirVendaNoPainel(id) {
+  vs.aberta = id; vs.filtro = ''; vs.q = ''; const qi = $('#vQ'); if (qi) qi.value = '';
+  tab('vendas');
+  let n = 0;
+  const t = setInterval(() => { const el = document.getElementById('vc-' + id); if ((el && el.classList.contains('is-open')) || ++n > 40) { clearInterval(t); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, 100);
+}
+function detalheHTML(v) {
   const a = v.aprovacao, l = lancDaVenda(v.id), d = v.datas || {};
   const datas = [['Criada', d.criadaEm && dhBR(d.criadaEm)], ['Enviada', dBR(d.enviadaEm)], ['Sinal pago', dBR(d.sinalEm)], ['Em produção', dBR(d.producaoEm)], ['Faturada', dBR(d.faturadoEm)], ['Pago por inteiro', dBR(d.pagoIntegralEm)], ['Pagamento compensado', dBR(d.quitadoEm)], ['Cancelada', dBR(d.canceladoEm)], ['Devolvida', dBR(d.devolvidoEm)]].filter(x => x[1]);
-  box.innerHTML = `
-    <div class="vdet__head"><div><h3>${esc(v.cliente.nome || '(sem nome)')}</h3><div>${stPill(v.status)}${v.vendaInterna ? ' <span class="st">Venda interna</span>' : ''}</div></div>
-      <button class="icon-btn" data-vx title="Fechar">✕</button></div>
+  return `
     ${a && a.status === 'pendente' ? '<p class="banner banner--warn mt">Desconto aguardando aprovação da CapsBR.</p>' : ''}
     ${a && a.status === 'recusada' ? `<p class="banner banner--error mt">Desconto recusado.${a.nota ? ' CapsBR: ' + esc(a.nota) : ''} Edite a venda e ajuste o desconto.</p>` : ''}
     ${a && a.status === 'aprovada' && a.nota ? `<p class="banner banner--info mt">Desconto aprovado. CapsBR: ${esc(a.nota)}</p>` : ''}
@@ -591,15 +668,19 @@ function renderDetalhe() {
       ${v.status === 'rascunho' ? `<button class="btn btn--primary btn--sm" data-va="enviar" ${v.pendencias.length ? 'disabled' : ''}>Enviar para a CapsBR</button>` : ''}
       ${['rascunho', 'aguardando_sinal'].includes(v.status) ? '<button class="btn btn--danger-ghost btn--sm" data-va="cancelar">Cancelar venda</button>' : ''}
       ${v.status === 'rascunho' ? '<button class="btn btn--danger-ghost btn--sm" data-va="apagar">Apagar rascunho</button>' : ''}
+      <button class="btn btn--ghost btn--sm vc__min" data-vtoggle="${esc(v.id)}">Minimizar</button>
     </div>`;
+}
+function montarCobranca(box, v) {
   const cob = box.querySelector('[data-cob]');
   if (cob) painelCobrancas(cob, {
     api, rota: '/api/vendedor/app', vendaId: v.id, cliente: v.cliente, toast, sessaoExpirou,
     onMudou: d => { if (d.estado === 'pago' || (d.resumo && d.resumo.recebido !== v.pagamento.recebido)) loadVendas(); },
   });
 }
-$('#vDet').addEventListener('click', async e => {
-  if (e.target.closest('[data-vx]')) { vs.aberta = null; renderDetalhe(); return; }
+$('#vCards').addEventListener('click', async e => {
+  const tg = e.target.closest('[data-vtoggle]');
+  if (tg) { const id = tg.dataset.vtoggle; vs.aberta = vs.aberta === id ? null : id; renderVendas(); if (vs.aberta) document.getElementById('vc-' + id)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); return; }
   const b = e.target.closest('[data-va]'); if (!b) return;
   const v = vs.vendas.find(x => x.id === vs.aberta); if (!v) return;
   const acao = b.dataset.va;
@@ -666,3 +747,87 @@ $('#vCsv').addEventListener('click', () => {
 });
 
 boot();
+
+/* ---------- painel (página inicial) ---------- */
+const painel = { feed: null, carregado: false };
+const hojeSP = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+function saudacao() {
+  const h = Number(new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', hour: 'numeric', hour12: false }).format(new Date()));
+  return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
+}
+async function loadPainel() {
+  const [a, b, c] = await Promise.all(['vendas', 'comissoes', 'propostas'].map(r => api('/api/vendedor/app?r=' + r).catch(() => ({ ok: false, data: {} }))));
+  if ([a, b, c].some(sessaoExpirou)) return;
+  if (!a.ok || !b.ok || !c.ok) { $('#pnKpis').innerHTML = `<p class="err">${esc(a.data.error || b.data.error || c.data.error || 'Erro ao carregar o painel.')}</p>`; return; }
+  vs.vendas = a.data.vendas || []; vs.conta = b.data; props = c.data.propostas || [];
+  painel.carregado = true;
+  renderPainel();
+}
+function renderPainel() {
+  if (!painel.carregado) return;
+  const mes = hojeSP().slice(0, 7), m = vs.conta.mes, t = vs.conta.totais;
+  $('#pnHello').textContent = `${saudacao()}, ${(vs.nome || '').split(/\s+/)[0] || 'tudo bem'}!`;
+  const dt = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: 'numeric', month: 'long' });
+  $('#pnData').textContent = dt.charAt(0).toUpperCase() + dt.slice(1);
+  // indicadores
+  const conta = v => !v.vendaInterna;
+  const fechadas = vs.vendas.filter(v => conta(v) && v.status !== 'rascunho' && !ENCERRADA(v.status) && String((v.datas && v.datas.enviadaEm) || '').slice(0, 7) === mes);
+  const soma = l => l.reduce((x, v) => x + ((v.totais && v.totais.total) || 0), 0);
+  const propAbertas = props.filter(p => etapaProp(p) === 'ativa' || etapaProp(p) === 'pendente');
+  const negVendas = vs.vendas.filter(v => conta(v) && ['rascunho', 'aguardando_sinal'].includes(v.status));
+  const negValor = propAbertas.reduce((x, p) => x + ((p.totais && p.totais.total) || 0), 0) + soma(negVendas);
+  const comProp = props.filter(p => vendaDaProposta(p.id)).length;
+  const conv = props.length ? Math.round((comProp / props.length) * 100) : 0;
+  const pctMeta = Math.min(100, m.meta ? (m.vendas / m.meta) * 100 : 0);
+  $('#pnKpis').innerHTML = `
+    <div class="kpi kpi--main"><span>Fechado em ${esc(MESES[Number(mes.slice(5, 7)) - 1])}</span><b>${brl(soma(fechadas))}</b><small>${fechadas.length} ${fechadas.length === 1 ? 'venda enviada' : 'vendas enviadas'} para a CapsBR</small></div>
+    <div class="kpi"><span>Sua comissão</span><b>${brl(t.liberada + t.prevista)}</b><small>${brl(t.liberada)} a receber, ${brl(t.prevista)} prevista</small></div>
+    <div class="kpi"><span>Em negociação</span><b>${brl(negValor)}</b><small>${propAbertas.length} ${propAbertas.length === 1 ? 'proposta' : 'propostas'} e ${negVendas.length} ${negVendas.length === 1 ? 'venda' : 'vendas'} sem sinal</small></div>
+    <div class="kpi"><span>Conversão</span><b>${conv}%</b><small>${comProp} de ${props.length} ${props.length === 1 ? 'proposta virou' : 'propostas viraram'} venda</small></div>
+    <div class="kpi kpi--bonus"><span>Bônus de ${esc(MESES[Number(mes.slice(5, 7)) - 1])}</span><b>${pctMeta.toFixed(0)}%</b><div class="vbar"><i style="width:${pctMeta.toFixed(1)}%"></i></div><small>${m.bonusPrevisto > 0 ? `Meta batida! Bônus previsto: ${brl(m.bonusPrevisto)}.` : `Faltam ${brl(m.falta)} da meta de ${brl(m.meta)}.`}</small></div>`;
+  // funil por etapa
+  const grupos = [...ETAPAS.map(k => ({ k, l: STN[k], vendas: vs.vendas.filter(v => v.status === k) })), { k: 'encerradas', l: 'Canceladas', vendas: vs.vendas.filter(v => ENCERRADA(v.status)) }];
+  $('#pnFunil').innerHTML = grupos.map(g => `<button type="button" class="fun stg--${g.k === 'encerradas' ? 'cancelado' : g.k}" data-fun="${g.k}">
+      <span class="fun__h">${esc(g.l)}</span>
+      <b class="fun__n">${g.vendas.length}</b>
+      <small>${brl(soma(g.vendas))}</small>
+    </button>`).join('');
+  // clientes em andamento: vendas ativas e propostas ainda abertas, os mais parados primeiro
+  const itens = [
+    ...vs.vendas.filter(v => ATIVAS.includes(v.status)).map(v => ({ tipo: 'venda', id: v.id, nome: v.cliente.nome, cls: 'stg--' + v.status, etapa: STN[v.status], valor: v.totais.total, dias: diasDesde(ultimoMov(v)), acao: proximaAcao(v) })),
+    ...props.filter(p => etapaProp(p) !== 'virou').map(p => {
+      const ult = [p.atualizadoEm, p.abertura && p.abertura.ultima].filter(Boolean).sort().pop();
+      return { tipo: 'proposta', id: p.id, nome: p.cliente, cls: 'pstg--' + etapaProp(p), etapa: 'Proposta: ' + ETAPA_PROP[etapaProp(p)].toLowerCase(), valor: p.totais ? p.totais.total : 0, dias: diasDesde(ult), acao: proxPropTxt(p) };
+    }),
+  ].sort((x, y) => y.dias - x.dias);
+  $('#pnClientes').innerHTML = itens.length ? itens.slice(0, 10).map(i => `<button type="button" class="cli ${i.cls}" data-cli="${i.tipo}:${esc(i.id)}">
+      <span class="cli__top"><b>${esc(i.nome || '(sem nome)')}</b><span class="cli__val">${brl(i.valor)}</span></span>
+      <span class="cli__mid"><span class="pill2">${esc(i.etapa)}</span><span class="vc__dias${i.dias >= 7 ? ' is-late' : ''}">${esc(diasTxt(i.dias).replace('parada', 'parado').replace('movimentada', 'movimentado'))}</span></span>
+      <span class="cli__acao">${esc(i.acao)}</span>
+    </button>`).join('') + (itens.length > 10 ? `<button type="button" class="btn btn--ghost btn--sm" data-fun="andamento">Ver todas (${itens.length})</button>` : '')
+    : '<p class="empty">Nenhum cliente em andamento. Monte uma proposta em Novo pedido.</p>';
+  renderFeedPainel();
+}
+function renderFeedPainel() {
+  const box = $('#pnFeed'); if (!box) return;
+  const f = painel.feed;
+  box.innerHTML = !f ? '<p class="muted">Carregando…</p>' : f.itens.length ? f.itens.slice(0, 8).map(itemHTML).join('') : '<p class="empty">Quando um cliente abrir a proposta ou o pagamento, aparece aqui.</p>';
+}
+$('#pnFunil').addEventListener('click', e => {
+  const b = e.target.closest('[data-fun]'); if (!b) return;
+  vs.filtro = b.dataset.fun; vs.aberta = null; tab('vendas');
+});
+$('#pnClientes').addEventListener('click', e => {
+  const f = e.target.closest('[data-fun]'); if (f) { vs.filtro = 'andamento'; tab('vendas'); return; }
+  const b = e.target.closest('[data-cli]'); if (!b) return;
+  const [tipo, id] = b.dataset.cli.split(':');
+  if (tipo === 'venda') abrirVendaNoPainel(id);
+  else { pf.etapa = ''; tab('propostas'); setTimeout(() => document.querySelector(`#propCards [data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 400); }
+});
+$('#pnFeed').addEventListener('click', e => {
+  const b = e.target.closest('[data-atv]'); if (!b || !painel.feed) return;
+  const it = painel.feed.itens.find(x => x.id === b.dataset.atv);
+  if (it && it.existe !== false) abrirAviso(it);
+});
+$('#pnNovaProp').addEventListener('click', () => { limparPedido(); tab('pedido'); });
+$('#pnNovaVenda').addEventListener('click', () => abrirVenda(null, null));

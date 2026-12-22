@@ -38,16 +38,40 @@
   </header>
 
   <nav class="vtabs" id="tabs" role="tablist">
-    <button data-tab="formulas" class="is-active">Fórmulas e comissões</button>
-    <button data-tab="pedido">Novo pedido</button>
-    <button data-tab="propostas">Minhas propostas</button>
+    <button data-tab="painel" class="is-active">Painel</button>
     <button data-tab="vendas">Minhas vendas</button>
+    <button data-tab="propostas">Minhas propostas</button>
+    <button data-tab="pedido">Novo pedido</button>
+    <button data-tab="formulas">Fórmulas e comissões</button>
     <button data-tab="conta">Minha conta</button>
   </nav>
 
   <main class="vmain">
+    <!-- PAINEL -->
+    <section class="vtab" data-tab="painel">
+      <div class="pn-hero">
+        <div><h2 id="pnHello">Olá!</h2><p class="muted" id="pnData"></p></div>
+        <div class="acts"><button class="btn btn--ghost" id="pnNovaVenda">+ Nova venda</button><button class="btn btn--primary" id="pnNovaProp">+ Nova proposta</button></div>
+      </div>
+      <div class="kpis" id="pnKpis"><p class="muted">Carregando…</p></div>
+      <div class="card pn-card">
+        <div class="card__head"><div><h3>Vendas por etapa</h3><p class="muted">Toque numa etapa para ver as vendas dela.</p></div></div>
+        <div class="funil" id="pnFunil"></div>
+      </div>
+      <div class="pn-cols">
+        <div class="card pn-card">
+          <div class="card__head"><div><h3>Clientes em andamento</h3><p class="muted">Os parados há mais tempo aparecem primeiro, com o próximo passo.</p></div></div>
+          <div class="clis" id="pnClientes"></div>
+        </div>
+        <div class="card pn-card">
+          <div class="card__head"><div><h3>Atividade</h3><p class="muted">Aberturas de link e pagamentos dos seus clientes.</p></div></div>
+          <div class="pn-feed atv__list" id="pnFeed"><p class="muted">Carregando…</p></div>
+        </div>
+      </div>
+    </section>
+
     <!-- FÓRMULAS -->
-    <section class="vtab" data-tab="formulas">
+    <section class="vtab" data-tab="formulas" hidden>
       <div class="card">
         <h3 id="hello">Olá!</h3>
         <p class="muted">Preço por unidade, total dos produtos e a sua comissão em cada faixa. A comissão é calculada só sobre o valor dos produtos; rótulo, notificação ANVISA, arte e frete ficam fora. O desconto indicado você aplica sozinho; acima dele, o pedido vai para aprovação.</p>
@@ -121,7 +145,8 @@
     <section class="vtab" data-tab="propostas" hidden>
       <div class="card">
         <div class="card__head"><div><h3>Minhas propostas</h3><p class="muted">Só você e a CapsBR veem esta lista.</p></div><button class="btn btn--ghost btn--sm" id="propReload">Atualizar</button></div>
-        <div class="table-wrap"><table class="table"><thead><tr><th>Cliente</th><th>Situação</th><th class="num">Total</th><th class="num">Comissão</th><th>Atualizada</th><th class="c-act"></th></tr></thead><tbody id="propBody"></tbody></table></div>
+        <div class="vfbar"><div class="fchips" id="propFiltro"></div><div class="search"><input type="search" id="propQ" placeholder="Buscar cliente" aria-label="Buscar proposta"></div></div>
+        <div class="vcards" id="propCards"></div>
         <p class="empty" id="propEmpty" hidden>Você ainda não criou propostas.</p>
       </div>
     </section>
@@ -129,14 +154,14 @@
     <!-- MINHAS VENDAS -->
     <section class="vtab" data-tab="vendas" hidden>
       <div class="card">
+        <div class="card__head"><div><h3>Minhas vendas</h3><p class="muted">Só você e a CapsBR veem esta lista. Quem marca sinal, produção, faturamento e pagamento é a CapsBR. Toque numa venda para ver tudo.</p></div><div class="acts"><button class="btn btn--ghost btn--sm" id="vCsv">Baixar CSV</button><button class="btn btn--primary btn--sm" id="vNova">+ Nova venda</button></div></div>
+        <div class="vfbar"><div class="fchips" id="vFiltro"></div><div class="search"><input type="search" id="vQ" placeholder="Buscar cliente ou fórmula" aria-label="Buscar venda"></div></div>
+        <div class="vcards" id="vCards"></div>
+        <p class="empty" id="vEmpty" hidden>Você ainda não registrou vendas. Monte um pedido e use "Registrar como venda", ou transforme uma proposta aprovada.</p>
+      </div>
+      <div class="card">
         <div class="card__head"><div><h3>Minhas comissões</h3><p class="muted">A comissão é liberada quando a venda é faturada e o pagamento do cliente é compensado. Compensado do dia 1 ao 10: você recebe até o dia 15. Do dia 11 ao fim do mês: até o dia 10 do mês seguinte. Envie a nota fiscal 2 dias úteis antes.</p></div><button class="btn btn--ghost btn--sm" id="vReload">Atualizar</button></div>
         <div class="vsum" id="vSum"><p class="muted">Carregando…</p></div>
-      </div>
-      <div class="card" id="vDet" hidden></div>
-      <div class="card">
-        <div class="card__head"><div><h3>Minhas vendas</h3><p class="muted">Só você e a CapsBR veem esta lista. Quem marca sinal, produção, faturamento e pagamento é a CapsBR.</p></div><div class="acts"><button class="btn btn--ghost btn--sm" id="vCsv">Baixar CSV</button><button class="btn btn--primary btn--sm" id="vNova">+ Nova venda</button></div></div>
-        <div class="table-wrap"><table class="table"><thead><tr><th>Cliente</th><th>Situação</th><th class="num">Total</th><th class="num">Comissão</th><th>Atualizada</th><th class="c-act"></th></tr></thead><tbody id="vBody"></tbody></table></div>
-        <p class="empty" id="vEmpty" hidden>Você ainda não registrou vendas. Monte um pedido e use "Registrar como venda", ou transforme uma proposta aprovada.</p>
       </div>
       <div class="card">
         <div class="card__head"><div><h3>Extrato de comissões</h3><p class="muted">Comissões, estornos, bônus, ajustes e pagamentos, com o saldo depois de cada linha. Saldo positivo é o que a CapsBR tem a te pagar; negativo é débito, descontado do próximo pagamento.</p></div>
