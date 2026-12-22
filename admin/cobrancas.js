@@ -61,12 +61,19 @@ function telefoneWa(contato) {
   if ((d.length === 12 || d.length === 13) && d.startsWith('55')) return d;
   return '';
 }
+// gerada antes de hoje: o envio vira lembrete
+const ehReenvio = c => String(c.criadaEm || '').slice(0, 10) < hoje();
 function mensagem(c, cliente) {
   const nome = String((cliente && cliente.nome) || '').trim().split(/\s+/)[0];
   const link = c.metodo === 'pix' ? c.paginaCliente : c.link;
-  const como = c.metodo === 'pix' ? 'Pelo link você vê o QR Code e o Pix copia e cola' : 'Pelo link você paga com cartão (em até 12x) ou Pix';
-  return `Olá${nome ? ', ' + nome : ''}! Segue o pagamento de ${c.descricao.toLowerCase()} do seu pedido CapsBR, no valor de ${brl(c.valor)}. ${como}: ${link}`;
+  const como = c.metodo === 'pix' ? 'Pelo link você vê o QR Code e o Pix copia e cola' : 'Pelo link você paga no Pix ou em até 12x no cartão';
+  const vence = c.expiraEm ? ` O link vale até ${dBR(c.expiraEm)}.` : '';
+  const ref = `do seu pedido CapsBR: ${c.descricao.charAt(0).toLowerCase()}${c.descricao.slice(1)}, no valor de ${brl(c.valor)}`;
+  if (ehReenvio(c)) return `Olá${nome ? ', ' + nome : ''}! Passando para lembrar do pagamento ${ref}. ${como}: ${link}${vence} Qualquer dúvida, é só me chamar por aqui.`;
+  return `Olá${nome ? ', ' + nome : ''}! Segue o pagamento ${ref}. ${como}: ${link}${vence}`;
 }
+const WA_IC = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.8 11.9 11.9 0 0 0 4.6 4c1.7.7 2.3.8 3.2.7.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.2-.2-.5-.3z"/></svg>';
+const waBtn = c => `<button type="button" class="btn btn--sm btn--wa" data-c="wa">${WA_IC}${ehReenvio(c) ? 'Reenviar' : 'Enviar'} no WhatsApp</button>`;
 
 /* ---------- painel ---------- */
 /**
@@ -98,15 +105,16 @@ export function painelCobrancas(box, opts) {
     const acts = [];
     if (c.status === 'pendente') {
       if (c.metodo === 'infinitepay' && c.link) {
-        acts.push(`<button type="button" class="btn btn--sm btn--ghost" data-c="copiar">Copiar link</button>`, `<button type="button" class="btn btn--sm btn--ghost" data-c="wa">WhatsApp</button>`, `<a class="btn btn--sm btn--ghost" href="${esc(c.link)}" target="_blank" rel="noopener">Abrir</a>`, `<button type="button" class="btn btn--sm btn--ghost" data-c="verificar">Verificar pagamento</button>`);
+        acts.push(waBtn(c), `<button type="button" class="btn btn--sm btn--ghost" data-c="copiar">Copiar link</button>`, `<a class="btn btn--sm btn--ghost" href="${esc(c.link)}" target="_blank" rel="noopener">Abrir</a>`, `<button type="button" class="btn btn--sm btn--ghost" data-c="verificar">Verificar pagamento</button>`);
       }
       if (c.metodo === 'pix') {
-        acts.push(`<button type="button" class="btn btn--sm btn--ghost" data-c="copiarpix">Copiar Pix copia e cola</button>`, `<button type="button" class="btn btn--sm btn--ghost" data-c="qr">${st.qr.has(c.id) ? 'Esconder QR Code' : 'Mostrar QR Code'}</button>`, `<button type="button" class="btn btn--sm btn--ghost" data-c="copiarpag">Copiar link da página</button>`, `<button type="button" class="btn btn--sm btn--ghost" data-c="wa">WhatsApp</button>`);
+        acts.push(waBtn(c), `<button type="button" class="btn btn--sm btn--ghost" data-c="copiarpix">Copiar Pix copia e cola</button>`, `<button type="button" class="btn btn--sm btn--ghost" data-c="qr">${st.qr.has(c.id) ? 'Esconder QR Code' : 'Mostrar QR Code'}</button>`, `<button type="button" class="btn btn--sm btn--ghost" data-c="copiarpag">Copiar link da página</button>`);
       }
       if (opts.interno) acts.push(`<button type="button" class="btn btn--sm btn--primary" data-c="receber">${c.metodo === 'pix' ? 'Pix recebido' : 'Registrar recebimento'}</button>`);
       acts.push(`<button type="button" class="btn btn--sm btn--danger-ghost" data-c="cancelar">Cancelar</button>`);
     }
     if (c.status === 'expirada' && c.metodo === 'infinitepay') acts.push(`<button type="button" class="btn btn--sm btn--ghost" data-c="verificar">Verificar pagamento</button>`);
+    if (c.status === 'expirada' && st.p.cobravel && st.p.configurado) acts.push(`<button type="button" class="btn btn--sm btn--primary" data-c="novolink">Gerar link novo</button>`);
     if (opts.interno && c.metodo === 'infinitepay' && c.avisada && ['pago', 'estornada'].includes(c.status)) acts.push(`<button type="button" class="btn btn--sm btn--ghost" data-c="consultar">Consultar na InfinitePay</button>`);
     if (c.status === 'pago' && opts.interno) {
       acts.push(`<button type="button" class="btn btn--sm btn--ghost" data-c="estornar">Registrar estorno</button>`);
@@ -206,7 +214,17 @@ export function painelCobrancas(box, opts) {
     if (a === 'copiar') return opts.toast(await copiar(c.link) ? 'Link copiado.' : 'Não foi possível copiar.', 'ok');
     if (a === 'copiarpag') return opts.toast(await copiar(c.paginaCliente) ? 'Link da página copiado.' : 'Não foi possível copiar.', 'ok');
     if (a === 'copiarpix') return opts.toast(await copiar(c.pix.codigo) ? 'Pix copia e cola copiado.' : 'Não foi possível copiar.', 'ok');
-    if (a === 'wa') { const tel = telefoneWa(opts.cliente && opts.cliente.contato); window.open(`https://wa.me/${tel}?text=${encodeURIComponent(mensagem(c, opts.cliente))}`, '_blank', 'noopener'); return; }
+    if (a === 'wa') {
+      const tel = telefoneWa(opts.cliente && opts.cliente.contato);
+      window.open(`https://wa.me/${tel}?text=${encodeURIComponent(mensagem(c, opts.cliente))}`, '_blank', 'noopener');
+      if (!tel) opts.toast('O cadastro do cliente não tem um celular válido. Escolha o contato no WhatsApp.');
+      return;
+    }
+    if (a === 'novolink') {
+      const fm = box.querySelector('.cob__form'); if (!fm) return;
+      fm.scrollIntoView({ behavior: 'smooth', block: 'center' }); fm.classList.remove('is-flash'); void fm.offsetWidth; fm.classList.add('is-flash');
+      return;
+    }
     if (a === 'qr') { st.qr.has(c.id) ? st.qr.delete(c.id) : st.qr.add(c.id); return render(); }
     if (a === 'receber') { st.receber = c.id; st.estornar = null; return render(); }
     if (a === 'receberx') { st.receber = null; st.estornar = null; return render(); }

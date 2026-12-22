@@ -107,6 +107,13 @@
   const comp = p => (p.nome && p.nome.trim().toLowerCase() !== String(p.titulo).trim().toLowerCase()) ? p.nome : '';
   const waBtn = (href, label, cls = '') => `<a class="wbtn ${cls}" href="${href}" target="_blank" rel="noopener"><span class="wbtn__ic">${WAIC}</span><span>${label}</span><span class="wbtn__ar">${ARROW}</span></a>`;
 
+  // formas de pagamento em destaque (só nas propostas)
+  const PIXIC = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 1.6l6.4 6.4L8 14.4 1.6 8z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M5.2 8h5.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+  const CARDIC = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1.5" y="3.2" width="13" height="9.6" rx="1.8" stroke="currentColor" stroke-width="1.6"/><path d="M1.5 6.4h13M4 10h3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  const payBlock = (cls = '') => PROPOSTA ? `<div class="pay ${cls}">
+      <div class="pay__row"><span class="pay__it"><span class="pay__ic">${PIXIC}</span>Pague no <b>Pix</b></span><span class="pay__or">ou</span><span class="pay__it"><span class="pay__ic">${CARDIC}</span>em até <b>12x no cartão</b></span></div>
+      <p class="pay__note">No cartão, as taxas do parcelamento são somadas ao valor.</p>
+    </div>` : '';
   const SHORT = { 'Cápsulas': 'cápsulas', 'Líquidos': 'líquidos', 'Gomas e Pastilhas': 'gomas', 'Solúveis': 'solúveis' };
   const cover = (list) => {
     const minVol = Math.min(...list.flatMap(vols));
@@ -124,6 +131,7 @@
         <h1 class="display">${title}</h1>
         <p class="lead">Fórmulas prontas, validadas e com teste de estabilidade. Você escolhe, a gente cuida da produção com o rótulo da sua marca e entrega pronto pra vender.</p>
         ${state.para ? `<div class="cover__for"><span>Preparado para</span><b>${esc(state.para)}</b></div>` : ''}
+        ${payBlock('pay--cover')}
       </div>
       <div class="cover__art${solo || !(showCaps && showLiq) ? ' is-solo' : ''}" aria-hidden="true">
         <div class="cover__disc"></div>
@@ -131,14 +139,14 @@
       </div>
       <div class="cover__stats">
         <div><b>${list.length}</b><span>fórmulas prontas${breakdown}</span></div>
-        <div><b>${nf(minVol)}<em>+</em></b><span>unidades de<br>pedido mínimo</span></div>
+        <div><b>${nf(minVol)}<em>+</em></b><span>unidades de pedido<br>mínimo, conforme a fórmula</span></div>
         <div><b>15–45<em>d</em></b><span>prazo de produção<br>após o rótulo</span></div>
         <div><b>100<em>%</em></b><span>com teste de<br>estabilidade</span></div>
       </div>
     </section>`;
   };
 
-  const about = () => `<section class="page" aria-label="Como funciona">
+  const about = (list) => `<section class="page" aria-label="Como funciona">
     ${head('Quem somos · <b>Como funciona</b>')}
     <div class="about__head">
       <div>
@@ -163,7 +171,7 @@
     </div>
     <div class="facts">
       <div><h3>Fábrica própria, cada etapa à vista.</h3></div>
-      <div><b>300+</b><span>unidades por fórmula para começar</span></div>
+      <div><b>${nf(Math.min(...list.flatMap(vols)))}+</b><span>unidades para começar, conforme a fórmula</span></div>
       <div><b>15–45d</b><span>após a chegada do rótulo impresso</span></div>
       <div><b>1 conversa</b><span>cotação, contrato e rótulo pelo WhatsApp</span></div>
     </div>
@@ -263,6 +271,7 @@
         <div class="pr__row"><span>Arte do rótulo${(p.fornecedor && p.fornecedor.arteGratis) ? '' : `<small>${v >= ARTE_MIN ? `a partir de ${nf(ARTE_MIN)} un.` : `abaixo de ${nf(ARTE_MIN)} un.`}</small>`}</span><b>${c.arte ? brl(c.arte) : 'Cortesia'}</b></div>
       </div>
       <div class="pr__tot"><span>Total estimado</span><b>${brl(c.total)}</b></div>
+      ${payBlock()}
       <p class="pr__inc">Já inclui <b>rótulo personalizado, teste de estabilidade e tabela nutricional</b>. Frete não incluso.</p>
     </div>`;
   };
@@ -339,7 +348,7 @@
     // Alphafitus) com as de condição padrão, e uma tabela única não dava
     // conta das duas — cada card de fórmula já mostra o cálculo certo dela.
     const faq = [
-      ['Qual é o pedido mínimo?', `A partir de ${nf(minVol)} unidades por fórmula. Quanto maior o volume, menor o valor por unidade.`],
+      ['Qual é o pedido mínimo?', `A partir de ${nf(minVol)} unidades, conforme a fórmula. Quanto maior o volume, menor o valor por unidade.`],
       ['O preço por unidade já inclui tudo?', 'Inclui rótulo personalizado, teste de estabilidade e tabela nutricional. ANVISA e impressão do rótulo entram à parte, confirmadas na cotação.'],
       ['Quanto tempo demora?', 'De 15 a 45 dias após a aprovação e a chegada do rótulo impresso. O prazo vem escrito na cotação.'],
       ['Posso fechar mais de uma fórmula?', 'Pode, e vale a pena: monte seu kit com 2 ou mais fórmulas e peça tudo numa única mensagem.'],
@@ -414,7 +423,7 @@
     const groups = ORDER.map(t => ({ key: LINHA_BY_TIPO[t], label: t, items: sortHot(list.filter(p => p.tipo === t)) })).filter(g => g.items.length);
     document.documentElement.classList.toggle('no-prices', !state.precos);
     root.innerHTML = [
-      cover(list), about(), index(groups),
+      cover(list), about(list), index(groups),
       ...groups.flatMap((g, i) => [divider(g, i + 1, groups.length), ...g.items.map(product)]),
       invest(list), back(),
     ].join('');

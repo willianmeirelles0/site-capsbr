@@ -12,7 +12,7 @@ export const DEFAULT_SITE = {
   whatsapp: '5554997090147',
   promo: { enabled: false, name: '', end: '2000-01-01T00:00:00-03:00', max: 0 },
   announceBanner: '',
-  announce: ['Marca própria a partir de 300 unidades', 'Teste de estabilidade em todo produto', 'Notificação ANVISA no mesmo fluxo', 'Produção em 15 a 45 dias'],
+  announce: ['Marca própria a partir de 100 unidades', 'Teste de estabilidade em todo produto', 'Notificação ANVISA no mesmo fluxo', 'Produção em 15 a 45 dias'],
   costs: {
     // usados pelas duas calculadoras do site (produto.html e catalogo.html)
     anvisa: 300,

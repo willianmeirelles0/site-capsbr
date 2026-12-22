@@ -365,6 +365,16 @@ a.toc__row:active .toc__ar{opacity:1;transform:translateX(1mm)}
 .pr__tot b{font-family:var(--f-display);font-size:15pt;font-weight:600;letter-spacing:-.02em;color:var(--mint)}
 .pr__inc{margin-top:auto;padding-top:3mm;font-size:6.6pt;color:#a9c2bb;line-height:1.45}
 .pr__inc b{color:var(--mint);font-weight:600}
+/* formas de pagamento em destaque (propostas) */
+.pay{margin-top:3mm;padding:2.6mm 3.2mm;border-radius:3mm;background:rgba(156,199,185,.12);border:1px solid rgba(156,199,185,.4);color:#f3f7f5}
+.pay__row{display:flex;align-items:center;flex-wrap:wrap;gap:1.6mm 2.4mm;font-size:7.6pt;line-height:1.2}
+.pay__it{display:inline-flex;align-items:center;gap:1.6mm}
+.pay__it b{color:var(--mint);font-weight:700}
+.pay__ic{display:grid;place-items:center;flex:none;width:5.4mm;height:5.4mm;border-radius:1.6mm;background:var(--mint);color:var(--deep)}
+.pay__ic svg{width:3.4mm;height:3.4mm}
+.pay__or{color:#a9c2bb;font-size:6.6pt}
+.pay__note{margin-top:1.4mm;font-size:6.2pt;color:#a9c2bb;line-height:1.4}
+.pay--cover{position:relative;display:inline-block;margin-top:5mm;max-width:100%}
 .pr__ask{margin-top:4mm;font-family:var(--f-display);font-size:15pt;font-weight:600;letter-spacing:-.03em;line-height:1.1}
 .pr__ask + p{margin-top:2.4mm;font-size:8pt;color:#a9c2bb}
 .pr__vols{margin-top:4mm;display:flex;flex-wrap:wrap;gap:1.6mm}
@@ -616,6 +626,14 @@ a.toc__row:active .toc__ar{opacity:1;transform:translateX(1mm)}
   .pr__tot{margin-top:6px;padding-top:14px;font-size:14px}
   .pr__tot b{font-size:28px}
   .pr__inc{font-size:12.5px;padding-top:16px}
+  .pay{margin-top:14px;padding:12px 16px;border-radius:14px}
+  .pay__row{font-size:15px;gap:8px 12px}
+  .pay__it{gap:8px}
+  .pay__ic{width:28px;height:28px;border-radius:8px}
+  .pay__ic svg{width:16px;height:16px}
+  .pay__or{font-size:13px}
+  .pay__note{margin-top:6px;font-size:12px}
+  .pay--cover{margin-top:20px}
   .pr__ask{font-size:26px}
   .pr__ask + p{margin-top:8px;font-size:14.5px}
   .pr__vols{margin-top:16px;gap:8px}
@@ -843,6 +861,14 @@ a.toc__row:active .toc__ar{opacity:1;transform:translateX(1mm)}
   .pr__tot{margin-top:4px;padding-top:12px;font-size:13.5px}
   .pr__tot b{font-size:26px}
   .pr__inc{font-size:12px;padding-top:14px}
+  .pay{margin-top:12px;padding:11px 13px;border-radius:13px}
+  .pay__row{font-size:14px;gap:7px 10px}
+  .pay__it{gap:7px}
+  .pay__ic{width:26px;height:26px;border-radius:8px}
+  .pay__ic svg{width:15px;height:15px}
+  .pay__or{font-size:12.5px}
+  .pay__note{margin-top:5px;font-size:11.5px}
+  .pay--cover{display:block;margin-top:16px}
   .pr__ask{font-size:22px}
   .pr__ask + p{font-size:14px}
   .pr__vols span{font-size:13px;padding:5px 11px}

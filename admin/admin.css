@@ -381,6 +381,11 @@ input:focus,select:focus,textarea:focus{border-color:var(--teal);box-shadow:0 0 
 .cob__qrimg svg{display:block;width:100%;height:auto}
 .cob__qr textarea{font-size:11.5px;word-break:break-all;margin-top:6px}
 .cob__form{border-top:1px dashed var(--line-2);padding-top:14px}
+.cob__form.is-flash{animation:cobFlash 1.6s ease-out}
+@keyframes cobFlash{0%,30%{background:#e7f6ee;box-shadow:0 0 0 6px #e7f6ee}100%{background:transparent;box-shadow:0 0 0 6px transparent}}
+.btn--wa{display:inline-flex;align-items:center;gap:6px;border:1px solid #1f9d55;background:#1f9d55;color:#fff}
+.btn--wa:hover{background:#188a49;border-color:#188a49}
+.btn--wa svg{width:15px;height:15px;flex:none}
 .cob__tipos{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-top:6px}
 .cob__op{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line-2);border-radius:12px;padding:10px 12px;cursor:pointer;background:#fff}
 .cob__op:has(input:checked){border-color:var(--teal);background:var(--teal-soft)}

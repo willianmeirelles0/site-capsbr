@@ -115,8 +115,10 @@
   });
 
   /* ---------- FAQ ---------- */
+  // menor volume entre as fórmulas ativas (algumas começam em 100, outras em 300)
+  const MIN_UN = Math.min(...P.flatMap(p => Object.keys(p.volumes || {}).map(Number)).filter(n => n > 0), 300);
   const faq = [
-    ['Qual é o pedido mínimo?', 'A partir de 300 unidades por fórmula. Quanto maior o volume, menor o valor por unidade. As faixas de 300, 500, 1.000 e 2.000 unidades aparecem na página de cada produto.'],
+    ['Qual é o pedido mínimo?', `A partir de ${MIN_UN.toLocaleString('pt-BR')} unidades, conforme a fórmula. Quanto maior o volume, menor o valor por unidade. As faixas de volume de cada fórmula aparecem na página do produto.`],
     ['O preço por unidade já inclui tudo?', 'Já inclui rótulo personalizado, teste de estabilidade e tabela nutricional em todo produto. A taxa de notificação na ANVISA e a impressão do rótulo entram à parte, e isso é confirmado com você na cotação final, sem surpresa.'],
     ['A CapsBR é uma fábrica?', 'Não. A CapsBR é especialista em terceirização: trabalhamos com uma rede de fábricas parceiras, todas regularizadas e com contrato formal com a gente. Só fábricas dentro desse padrão entram no nosso catálogo. Ter vários fornecedores, em vez de depender de uma única fábrica própria, é o que nos permite oferecer uma variedade tão grande de fórmulas. Como operamos em escala com essas fábricas, conseguimos preços bem menores do que você conseguiria negociando direto com elas, e repassamos essa vantagem pro valor final do seu pedido. Na prática, você fala só com a CapsBR: a gente cuida de toda a gestão com as fábricas (escolha, prazo, controle de qualidade) pra você não precisar resolver nada disso sozinho.'],
     ['Quanto tempo demora para receber depois de fechar?', 'De 15 a 45 dias após a aprovação e a chegada do rótulo impresso. O prazo varia porque escolhemos o fornecedor mais indicado para cada pedido, e isso é repassado pra você de forma direta na cotação.'],
