@@ -63,7 +63,10 @@
   };
   let doc;
   try {
-    const res = await fetch('/api/proposta?id=' + encodeURIComponent(id), { cache: 'no-store' });
+    // a=1: conta a abertura; interno=1: quem abre é da CapsBR (Admin ou vendedor), não conta
+    let interno = new URLSearchParams(location.search).get('interno') === '1';
+    try { interno = interno || localStorage.getItem('capsbr_interno') === '1'; } catch { }
+    const res = await fetch('/api/proposta?id=' + encodeURIComponent(id) + '&a=1' + (interno ? '&interno=1' : ''), { cache: 'no-store' });
     if (!res.ok) return fail('Esta proposta não foi encontrada. Pode ter sido removida — fale com a CapsBR para receber uma nova.');
     doc = await res.json();
   } catch {

@@ -50,6 +50,7 @@ import { kvGet, kvSet, kvDel, kvSadd, kvSrem, kvSmembers, kvIncr } from './store
 import { round2 } from './comercial.js';
 import { hojeSP, dataValida } from './comissoes.js';
 import { mudarStatus, documentoValido, getVenda, saveVenda } from './vendas.js';
+import { evento, aberturas } from './atividade.js';
 
 const CFG_KEY = 'capsbr:pagamentos:cfg';
 const KEY = id => `capsbr:cobranca:${id}`;
@@ -433,9 +434,15 @@ export async function processarInfinitePay(cob, ref = {}, { fetchImpl = fetch, o
     const out = marcarPago(atual, { por: 'infinitepay', data: hojeSP(), infinitepay: ip, vendaEncerrada: !!vendaAtual && ENCERRADA.includes(vendaAtual.status) });
     await saveCobranca(out);
     const venda = await atualizarVenda(out.vendaId, { data: out.pagoData, ator: SISTEMA, nota: 'Pagamento confirmado pela InfinitePay' });
+    await avisarPago(out);
     return { cob: out, estado: 'pago', venda, aEstornar: !!out.pagaComVendaEncerrada };
   });
   return r.ocupada ? { cob, estado: 'ocupada' } : r;
+}
+
+/** aviso no feed de atividade (nunca impede a confirmação) */
+async function avisarPago(cob) {
+  try { await evento({ tipo: 'pagamento.confirmado', ref: cob.id, vendaId: cob.vendaId, vendedorId: cob.vendedorId || null }); } catch (err) { console.error('[cobrancas] aviso', err.message); }
 }
 
 function marcarPago(cob, { por, data, infinitepay, obs, vendaEncerrada }) {
@@ -459,6 +466,7 @@ export async function registrarRecebimento(cob, { data, obs, ator }) {
     const out = marcarPago(atual, { por: 'admin', data, obs: clean(obs, 200) });
     await saveCobranca(out);
     const venda = await atualizarVenda(out.vendaId, { data, ator, nota: atual.metodo === 'pix' ? 'Pix recebido, registrado pela CapsBR' : 'Pagamento registrado pela CapsBR' });
+    await avisarPago(out);
     return { cob: out, venda };
   });
   return r.ocupada ? { error: 'Esta cobrança está sendo atualizada. Tente de novo.', status: 409 } : r;
@@ -614,11 +622,12 @@ export function cobrancaView(c, base, { interno = false } = {}) {
 export async function painelCobrancas(venda, base, { interno = false } = {}) {
   const [cfg, cobs] = await Promise.all([getCfgPagamentos(), cobrancasDaVenda(venda.id)]);
   const resumo = resumoPagamento(venda, cobs);
+  const ab = await aberturas('pagamento', cobs.map(c => c.id)).catch(() => ({}));
   return {
     resumo, sugestoes: sugestoes(venda, resumo, cfg), cobravel: COBRAVEL.includes(venda.status), encerrada: ENCERRADA.includes(venda.status), validadeDias: VALIDADE_DIAS,
     metodos: { infinitepay: !!cfg.handle && apiKeyConfigurada() && pagamentosConfigurado(), pix: !!cfg.pix.chave && pagamentosConfigurado() },
     configurado: pagamentosConfigurado(),
-    cobrancas: cobs.slice().reverse().map(c => cobrancaView(c, base, { interno })),
+    cobrancas: cobs.slice().reverse().map(c => ({ ...cobrancaView(c, base, { interno }), abertura: ab[c.id] || null })),
   };
 }
 

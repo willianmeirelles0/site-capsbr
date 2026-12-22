@@ -28,6 +28,8 @@
    POST ?r=cobranca-cancelar { id } / ?r=cobranca-verificar { id }
    POST ?r=cobranca-recebida { id, data, obs } → registra o recebimento (Pix direto)
    POST ?r=cobranca-desfazer { id }   → desfaz um recebimento registrado à mão
+   GET  ?r=atividade                  → sininho: cliente abriu proposta/pagamento, pagamento confirmado
+   POST ?r=atividade-lida { ate }     → marca os avisos como lidos
    POST ?r=cobranca-estorno { id, data, obs } → registra o estorno feito no app da InfinitePay (ou Pix devolvido)
    POST ?r=cobranca-estorno-desfazer { id }  → desfaz um estorno registrado por engano
    POST ?r=cobranca-consultar { id }  → consulta na InfinitePay um pagamento já confirmado (detecta estorno)
@@ -38,6 +40,7 @@ import { guarded, json } from '../_lib/auth.js';
 import { getCatalog } from '../_lib/catalog.js';
 import { getProposta, saveProposta, listPropostas } from '../_lib/store.js';
 import { revokeAll } from '../_lib/vsession.js';
+import { montarFeed, marcarLido } from '../_lib/atividade.js';
 import { audit, ADMIN } from '../_lib/audit.js';
 import {
   FORNECEDORES, getParams, saveParams, getCustos, saveCustos, normalizarItemCusto,
@@ -222,8 +225,13 @@ async function situacaoEncerramento(vid) {
   };
 }
 
+
+/* atividade (sininho): resolve as referências do feed na hora de mostrar */
+const RESOLVER = { proposta: getProposta, venda: getVenda, cobranca: getCobranca };
+
 const getAdmin = guarded(async req => {
   const r = rota(req);
+  if (r === 'atividade') return json(await montarFeed({ quem: 'admin', limite: 40, resolver: RESOLVER }));
   if (r === 'custos') return json(await painelCustos());
   if (r === 'planilha') return json(await infoPlanilha());
   if (r === 'parametros') return json({ params: await getParams(), fornecedores: FORNECEDORES });
@@ -345,6 +353,7 @@ export const POST = guarded(async req => {
   const r = rota(req);
   const body = await readBody(req);
   if (!body || typeof body !== 'object') return json({ error: 'JSON inválido.' }, 400);
+  if (r === 'atividade-lida') { await marcarLido('admin', typeof body.ate === 'string' && body.ate ? body.ate : undefined); return json({ ok: true }); }
 
   if (r === 'importar') {
     if (planilhaLigada(await getPlanilhaCfg())) return json({ error: TRAVADA }, 409);

@@ -7,6 +7,7 @@
 import { baixarCSV, imprimir, periodo, periodoTxt, extratoCSV, extratoHtml, hojeArquivo } from '/admin/relatorio.js';
 import { painelCobrancas } from '/admin/cobrancas.js';
 import { OBJETIVOS, objetivosDaBusca } from '/admin/objetivos.js';
+import { montarSino, textoAbertura, rastreada } from '/admin/atividade.js';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -50,6 +51,16 @@ function showApp(user) {
   $('#userName').textContent = user.nome;
   $('#hello').textContent = `Olá, ${user.nome.split(/\s+/)[0]}!`;
   loadCatalogo();
+  if (!sino) sino = montarSino({ mount: $('#sinoBox'), api, rota: '/api/vendedor/app', onItem: abrirAviso });
+}
+let sino = null;
+/* aviso do sininho: leva à proposta ou à venda */
+function abrirAviso(it) {
+  if (it.tipo === 'proposta.aberta') { tab('propostas'); return; }
+  if (!it.vendaId) return;
+  vs.aberta = it.vendaId; tab('vendas');
+  let n = 0;
+  const t = setInterval(() => { const d = $('#vDet'); if ((d && !d.hidden) || ++n > 30) { clearInterval(t); if (d && !d.hidden) d.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, 100);
 }
 
 async function boot() {
@@ -342,14 +353,14 @@ async function loadPropostas() {
   props = r.data.propostas || [];
   $('#propEmpty').hidden = props.length > 0;
   $('#propBody').innerHTML = props.map(p => `<tr data-id="${esc(p.id)}">
-    <td><b>${esc(p.cliente || '(sem nome)')}</b><br><small class="muted">${p.formulas} ${p.formulas === 1 ? 'fórmula' : 'fórmulas'}</small></td>
+    <td><b>${esc(p.cliente || '(sem nome)')}</b><br><small class="muted">${p.formulas} ${p.formulas === 1 ? 'fórmula' : 'fórmulas'}</small>${p.abertura ? `<br><span class="abt">${esc(textoAbertura(p.abertura, { nome: 'Cliente abriu' }))}</span>` : (p.linkLiberado && rastreada(p.criadoEm) ? '<br><span class="abt abt--nao">Cliente ainda não abriu</span>' : '')}</td>
     <td>${SITU[p.status] || esc(p.status)}${p.aprovacao && p.aprovacao.nota ? `<br><small class="muted">CapsBR: ${esc(p.aprovacao.nota)}</small>` : ''}</td>
     <td class="num">${p.totais ? brl(p.totais.total) : ''}</td>
     <td class="num">${p.totais ? brl(p.totais.comissao) : ''}</td>
     <td>${p.atualizadoEm ? new Date(p.atualizadoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''}</td>
     <td><div class="acts">
       ${p.linkLiberado ? `<button class="btn btn--sm btn--ghost" data-vender="${esc(p.id)}" title="O cliente fechou: registrar a venda">Registrar venda</button>` : ''}
-      ${p.linkLiberado ? `<button class="icon-btn" data-copy="${esc(linkDe(p.id))}" title="Copiar link">⎘</button><a class="icon-btn" href="${esc(linkDe(p.id))}" target="_blank" rel="noopener" title="Abrir">↗</a>` : ''}
+      ${p.linkLiberado ? `<button class="icon-btn" data-copy="${esc(linkDe(p.id))}" title="Copiar link">⎘</button><a class="icon-btn" href="${esc(linkDe(p.id))}&interno=1" target="_blank" rel="noopener" title="Abrir">↗</a>` : ''}
       <button class="icon-btn" data-ed="${esc(p.id)}" title="Editar">✎</button>
       <button class="icon-btn icon-btn--del" data-del="${esc(p.id)}" title="Excluir">🗑</button>
     </div></td></tr>`).join('');

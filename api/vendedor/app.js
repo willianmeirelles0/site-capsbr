@@ -20,7 +20,9 @@
 
    Nenhuma resposta daqui traz custo, fornecedor ou margem: os dados passam
    por visaoVendedor / resumoPedidoVendedor / propostaParaVendedor, que só
-   copiam campos de uma lista fechada. */
+   copiam campos de uma lista fechada.
+   GET    ?r=atividade                → sininho: só os clientes deste vendedor
+   POST   ?r=atividade-lida { ate }   → marca os avisos como lidos */
 import { json } from '../_lib/auth.js';
 import { vendedorOnly } from '../_lib/vsession.js';
 import { getCatalog } from '../_lib/catalog.js';
@@ -32,6 +34,7 @@ import { parseItensVendedor, montarPropostaVendedor, propostaParaVendedor, isDoV
 import { getVenda, saveVenda, deleteVenda, listVendas, montarVenda, mudarStatus, vendaParaVendedor } from '../_lib/vendas.js';
 import { montarConta, getDadosComissao, contaParaVendedor, comissaoDaVenda, valorPagoDe, hojeSP, montarExtrato } from '../_lib/comissoes.js';
 import { objetivosPublicos } from '../../admin/objetivos.js';
+import { montarFeed, marcarLido, aberturas } from '../_lib/atividade.js';
 import {
   listCobrancas, cobrancasDaVenda, resumoPagamento, painelCobrancas, criarCobranca, cancelarCobranca, getCobranca,
   processarInfinitePay, cobrancaView, baseUrl, ErroPagamento, encerrarCobrancasDaVenda,
@@ -55,7 +58,13 @@ async function base() {
   return { catalog, custos, params };
 }
 
+const RESOLVER = { proposta: getProposta, venda: getVenda, cobranca: getCobranca };
+
 export const GET = vendedorOnly(async (req, { user }) => {
+  if (new URL(req.url).searchParams.get('r') === 'atividade') {
+    // só os clientes deste vendedor
+    return json(await montarFeed({ quem: 'v:' + user.id, vendedorId: user.id, limite: 40, resolver: RESOLVER }));
+  }
   const r = rota(req);
   if (r === 'catalogo') {
     const { catalog, custos, params } = await base();
@@ -74,8 +83,9 @@ export const GET = vendedorOnly(async (req, { user }) => {
       if (!doc || !dele(doc, user)) return json({ error: 'Proposta não encontrada.' }, 404);
       return json(propostaParaVendedor(doc, true));
     }
-    const minhas = (await listPropostas()).filter(d => dele(d, user)).map(d => propostaParaVendedor(d));
-    return json({ propostas: minhas });
+    const minhas = (await listPropostas()).filter(d => dele(d, user));
+    const ab = await aberturas('proposta', minhas.map(d => d.id)).catch(() => ({}));
+    return json({ propostas: minhas.map(d => ({ ...propostaParaVendedor(d), abertura: ab[d.id] || null })) });
   }
   if (r === 'vendas') {
     const id = idDe(req);
@@ -136,6 +146,11 @@ async function salvar(req, user, existing) {
 
 export const POST = vendedorOnly(async (req, { user }) => {
   const r = rota(req);
+  if (r === 'atividade-lida') {
+    const body = await readBody(req) || {};
+    await marcarLido('v:' + user.id, typeof body.ate === 'string' && body.ate ? body.ate : undefined);
+    return json({ ok: true });
+  }
   if (r === 'calcular') {
     const body = await readBody(req);
     const itens = parseItensVendedor(body);

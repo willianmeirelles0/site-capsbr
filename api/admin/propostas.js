@@ -15,6 +15,7 @@ import { getProposta, saveProposta, deleteProposta, listPropostas } from '../_li
 import { clean } from '../../admin/validate.js';
 import { audit, ADMIN } from '../_lib/audit.js';
 import { isDoVendedor } from '../_lib/propvendedor.js';
+import { aberturas } from '../_lib/atividade.js';
 
 const newId = () => crypto.randomBytes(6).toString('base64url');
 const round2 = n => Math.round(n * 100) / 100;
@@ -69,7 +70,9 @@ export const GET = guarded(async req => {
     const doc = await getProposta(id);
     return doc ? json(doc) : json({ error: 'Proposta não encontrada.' }, 404);
   }
-  return json({ propostas: await listPropostas() });
+  const lista = await listPropostas();
+  const ab = await aberturas('proposta', lista.map(d => d.id)).catch(() => ({}));
+  return json({ propostas: lista.map(d => ({ ...d, abertura: ab[d.id] || null })) });
 });
 
 async function upsert(req, existing) {

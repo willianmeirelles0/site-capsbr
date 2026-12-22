@@ -7,6 +7,7 @@ import { TIPOS, ROTULO_QTYS, DESTAQUES, LIMITS, clean, slugify, toNumber, brl, m
 import { baixarCSV, baixarJSON, imprimir, periodo, periodoTxt, extratoCSV, extratoHtml, hojeArquivo } from './relatorio.js';
 import { painelCobrancas } from './cobrancas.js';
 import { OBJETIVOS, objetivosDe, objetivosDaBusca } from './objetivos.js';
+import { montarSino, textoAbertura, rastreada } from './atividade.js';
 const OBJ_NOME = Object.fromEntries(OBJETIVOS.map(o => [o.id, o.nome]));
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -81,6 +82,7 @@ $('.modal__veil').addEventListener('click', () => closeModal(false));
 $('#mBody').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'mInput') { e.preventDefault(); closeModal(true); } });
 
 /* ---------- login ---------- */
+let sino = null;
 async function boot() {
   const { data } = await api('/api/admin/session').catch(() => ({ data: {} }));
   state.store = data.store || 'file';
@@ -136,6 +138,13 @@ async function loadAll() {
   setDraft(clone(state.catalog), true);
   $('#login').hidden = true;
   $('#app').hidden = false;
+  if (!sino) sino = montarSino({
+    mount: $('.top__actions'), api, rota: '/api/admin/comercial',
+    onItem: it => {
+      if (it.tipo === 'proposta.aberta') { go('propostas'); return; }
+      if (it.vendaId) { go('vendas'); abrirVendaAdm(it.vendaId); }
+    },
+  });
   offerRecovery();
   go(location.hash.slice(1) || 'produtos');
   loadAprovacoes(true); // contador de pedidos de desconto no menu
@@ -938,13 +947,13 @@ async function loadPropostas() {
 function renderPropostas() {
   const ST = { pendente: '<span class="pill pill--ended">Aguardando aprovação</span>', recusada: '<span class="pill pill--off">Desconto recusado</span>' };
   $('#propBody').innerHTML = prop.list.map(p => `<tr data-id="${esc(p.id)}">
-    <td><b>${esc(p.cliente || '(sem nome)')}</b>${p.origem === 'vendedor' ? `<br><small class="muted">Vendedor: ${esc(p.vendedorNome || '')}${p.resumo && p.resumo.totais ? ` · comissão ${brl(p.resumo.totais.comissao)}` : ''}</small> ${(p.aprovacao && ST[p.aprovacao.status]) || ''}` : ''}</td>
+    <td><b>${esc(p.cliente || '(sem nome)')}</b>${p.abertura ? `<br><span class="abt">${esc(textoAbertura(p.abertura, { nome: 'Cliente abriu' }))}</span>` : (rastreada(p.criadoEm) ? '<br><span class="abt abt--nao">Cliente ainda não abriu</span>' : '')}${p.origem === 'vendedor' ? `<br><small class="muted">Vendedor: ${esc(p.vendedorNome || '')}${p.resumo && p.resumo.totais ? ` · comissão ${brl(p.resumo.totais.comissao)}` : ''}</small> ${(p.aprovacao && ST[p.aprovacao.status]) || ''}` : ''}</td>
     <td class="num">${(p.produtos || []).length}</td>
     <td>${p.mostrarPrecos === false ? 'Ocultos' : 'Visíveis'}</td>
     <td>${p.atualizadoEm ? new Date(p.atualizadoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''}</td>
     <td><div class="acts">
       <button class="icon-btn" data-act="copy" title="Copiar link">⎘</button>
-      <a class="icon-btn" href="/proposta.html?id=${encodeURIComponent(p.id)}" target="_blank" rel="noopener" title="Abrir">↗</a>
+      <a class="icon-btn" href="/proposta.html?id=${encodeURIComponent(p.id)}&interno=1" target="_blank" rel="noopener" title="Abrir">↗</a>
       ${p.origem === 'vendedor' ? (p.aprovacao && p.aprovacao.status === 'pendente' ? '<button class="icon-btn" data-act="aprov" title="Ver pedido de desconto">✓</button>' : '') : '<button class="icon-btn" data-act="edit" title="Editar">✎</button>'}
       <button class="icon-btn icon-btn--del" data-act="del" title="Excluir">🗑</button>
     </div></td>

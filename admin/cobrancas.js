@@ -2,6 +2,7 @@
    Bloco "Pagamentos do cliente" usado no Admin (interno) e na área do vendedor.
    O vendedor gera e compartilha links; só o Admin registra recebimento à mão.
    A confirmação automática vem da InfinitePay, consultada pelo servidor. */
+import { textoAbertura, rastreada } from './atividade.js';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const brl = n => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const dBR = s => (s ? s.slice(0, 10).split('-').reverse().join('/') : '');
@@ -65,7 +66,8 @@ function telefoneWa(contato) {
 const ehReenvio = c => String(c.criadaEm || '').slice(0, 10) < hoje();
 function mensagem(c, cliente) {
   const nome = String((cliente && cliente.nome) || '').trim().split(/\s+/)[0];
-  const link = c.metodo === 'pix' ? c.paginaCliente : c.link;
+  // sempre a página da CapsBR: ela conta a abertura e leva o cliente direto à InfinitePay
+  const link = c.paginaCliente || c.link;
   const como = c.metodo === 'pix' ? 'Pelo link você vê o QR Code e o Pix copia e cola' : 'Pelo link você paga no Pix ou em até 12x no cartão';
   const vence = c.expiraEm ? ` O link vale até ${dBR(c.expiraEm)}.` : '';
   const ref = `do seu pedido CapsBR: ${c.descricao.charAt(0).toLowerCase()}${c.descricao.slice(1)}, no valor de ${brl(c.valor)}`;
@@ -151,7 +153,7 @@ export function painelCobrancas(box, opts) {
         <div class="field field--btn"><button type="button" class="btn btn--sm btn--ghost" data-c="receberx">Voltar</button></div>
       </div>` : '';
     return `<li class="cob__item${['cancelada', 'expirada', 'estornada'].includes(c.status) ? ' is-off' : ''}" data-id="${esc(c.id)}">
-      <div class="cob__top"><div><b>${esc(c.descricao)}</b> <span class="st ${cls}">${esc(nome)}</span><br><small class="muted">${info.join(' · ')}</small>
+      <div class="cob__top"><div><b>${esc(c.descricao)}</b> <span class="st ${cls}">${esc(nome)}</span><br><small class="muted">${info.join(' · ')}</small>${c.abertura ? `<br><span class="abt">${esc(textoAbertura(c.abertura, { nome: 'Cliente abriu o link' }))}</span>` : (c.status === 'pendente' && rastreada(c.criadaEm) ? '<br><span class="abt abt--nao">Cliente ainda não abriu o link</span>' : '')}
         ${opts.interno && c.obs ? `<br><small class="muted">Obs.: ${esc(c.obs)}</small>` : ''}
         ${opts.interno && c.estornoObs && !c.estornoAutomatico ? `<br><small class="muted">Estorno: ${esc(c.estornoObs)}</small>` : ''}
         ${opts.interno && c.ultimaConsulta ? `<br><small class="muted">Última consulta à InfinitePay (${dataHora(c.ultimaConsulta.em)}${c.ultimaConsulta.origem === 'automatica' ? ', automática' : ''}): <b>${esc(CONCLUSAO[c.ultimaConsulta.conclusao] || c.ultimaConsulta.conclusao)}</b>. <span class="mono">${esc(Object.entries(c.ultimaConsulta.campos || {}).map(([k, v]) => `${k}: ${v}`).join(' · ') || 'sem dados')}</span></small>` : ''}
@@ -211,7 +213,7 @@ export function painelCobrancas(box, opts) {
   }
 
   async function acao(c, a, li) {
-    if (a === 'copiar') return opts.toast(await copiar(c.link) ? 'Link copiado.' : 'Não foi possível copiar.', 'ok');
+    if (a === 'copiar') return opts.toast(await copiar(c.paginaCliente || c.link) ? 'Link copiado.' : 'Não foi possível copiar.', 'ok');
     if (a === 'copiarpag') return opts.toast(await copiar(c.paginaCliente) ? 'Link da página copiado.' : 'Não foi possível copiar.', 'ok');
     if (a === 'copiarpix') return opts.toast(await copiar(c.pix.codigo) ? 'Pix copia e cola copiado.' : 'Não foi possível copiar.', 'ok');
     if (a === 'wa') {

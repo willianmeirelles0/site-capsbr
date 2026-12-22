@@ -406,3 +406,40 @@ input:focus,select:focus,textarea:focus{border-color:var(--teal);box-shadow:0 0 
 .objchk{display:flex;align-items:center;gap:9px;padding:9px 12px;border:1px solid var(--line,#e3e8e6);border-radius:10px;font-size:13.5px;cursor:pointer;transition:background .15s,border-color .15s}
 .objchk input{width:16px;height:16px;accent-color:var(--teal);flex:none}
 .objchk:has(input:checked){background:var(--teal-soft);border-color:var(--mint)}
+
+/* sininho de atividade (Admin e vendedor) */
+.atv{position:relative}
+.atv__btn{position:relative;width:40px;height:40px;border-radius:12px;border:1px solid var(--line-2);background:#fff;display:grid;place-items:center;color:var(--ink,#1a1a1a);cursor:pointer;transition:background .15s}
+.atv__btn:hover{background:var(--teal-soft)}
+.atv__btn svg{width:20px;height:20px}
+.atv__btn.has-new svg{animation:atvBell 1.2s ease 1}
+@keyframes atvBell{0%,100%{transform:rotate(0)}20%{transform:rotate(14deg)}40%{transform:rotate(-12deg)}60%{transform:rotate(8deg)}80%{transform:rotate(-4deg)}}
+.atv__n{position:absolute;top:-6px;right:-6px;min-width:19px;height:19px;padding:0 5px;border-radius:999px;background:#d64545;color:#fff;font-size:11px;font-weight:700;line-height:19px;text-align:center;box-shadow:0 0 0 2px #fff}
+.atv__panel{position:absolute;right:0;top:calc(100% + 8px);width:min(380px,calc(100vw - 24px));max-height:min(520px,75vh);display:flex;flex-direction:column;background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:0 24px 48px -16px rgba(10,39,35,.28);z-index:60;overflow:hidden}
+.atv__head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.atv__head b{font-size:14px}
+.atv__all{border:0;background:none;color:var(--teal);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
+.atv__list{overflow:auto;padding:6px}
+.atv__it{display:flex;gap:11px;width:100%;text-align:left;padding:10px;border:0;border-radius:12px;background:none;font:inherit;font-size:13.5px;line-height:1.4;color:inherit;cursor:pointer}
+.atv__it:hover{background:#f4f2ed}
+.atv__it.is-new{background:#eef6f3}
+.atv__it.is-new:hover{background:#e3f0eb}
+.atv__it.is-gone{opacity:.55;cursor:default}
+.atv__tx{flex:1;min-width:0}
+.atv__tx small{display:block;margin-top:2px;font-size:12px;color:var(--muted)}
+.atv__vez{font-size:11.5px;font-weight:600;color:var(--muted)}
+.atv__ic{flex:none;width:32px;height:32px;border-radius:10px;display:grid;place-items:center}
+.atv__ic svg{width:18px;height:18px}
+.atv__ic--proposta-aberta{background:#e8eefb;color:#2f5fae}
+.atv__ic--pagamento-aberto{background:#fdf1dc;color:#a76b06}
+.atv__ic--pagamento-confirmado{background:#e2f4e9;color:#1f8a4c}
+.atv__empty{padding:22px 12px;text-align:center;color:var(--muted);font-size:13px}
+.atv__foot{padding:10px 16px 12px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted)}
+/* aberturas nas listas */
+.abt{display:inline-flex;align-items:center;gap:5px;margin-top:4px;font-size:12px;font-weight:600;color:#2f5fae}
+.abt::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.abt--nao{color:var(--muted);font-weight:500}
+.abt--nao::before{background:#c9c4bb}
+@media (max-width:640px){
+  .atv__panel{position:fixed;left:12px;right:auto;top:68px;width:calc(100vw - 24px);max-height:calc(100vh - 90px)}
+}

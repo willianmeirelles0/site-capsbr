@@ -72,9 +72,15 @@ async function copiar(txt) {
   }
 }
 
+// a=1 conta a abertura (só no primeiro carregamento); quem é da CapsBR não conta
+let primeira = true;
+const interno = (() => { try { return localStorage.getItem('capsbr_interno') === '1'; } catch { return false; } })();
+const voltou = !!qs.get('transaction_nsu');
 async function buscar() {
   const p = new URLSearchParams({ r: 'status', c: qs.get('c') || '', t: qs.get('t') || '' });
   for (const k of ['transaction_nsu', 'slug', 'invoice_slug', 'receipt_url']) if (qs.get(k)) p.set(k, qs.get(k));
+  if (primeira && !voltou) { p.set('a', '1'); if (interno) p.set('interno', '1'); }
+  primeira = false;
   const r = await fetch('/api/pagamento?' + p, { cache: 'no-store' }).catch(() => null);
   const d = r ? await r.json().catch(() => ({})) : {};
   return { ok: !!(r && r.ok), d };
@@ -125,7 +131,19 @@ async function render() {
     else card.insertAdjacentHTML('beforeend', '<p class="muted">Ainda não recebemos a confirmação. Se você já pagou, envie o comprovante para quem te atendeu.</p>');
     return;
   }
-  card.innerHTML = `${cabecalho(d)}<div class="estado estado--wait"><span><b>Aguardando pagamento</b>Pague com cartão de crédito ou Pix pela InfinitePay.</span></div>
+  // link de cartão: na primeira visita segue direto para a InfinitePay (sem clique a mais).
+  // Se o cliente voltar para esta página (botão voltar), fica o botão "Pagar agora".
+  const chave = 'capsbr_ip_' + (qs.get('c') || '');
+  let jaFoi = false;
+  try { jaFoi = sessionStorage.getItem(chave) === '1'; } catch { }
+  if (d.checkout && !jaFoi && !voltou) {
+    try { sessionStorage.setItem(chave, '1'); } catch { }
+    card.innerHTML = `${cabecalho(d)}<div class="estado estado--wait"><span>…</span><span><b>Abrindo o pagamento</b>Você vai para a página segura da InfinitePay, onde paga no Pix ou em até 12x no cartão.</span></div>
+      <a class="btn" href="${esc(d.checkout)}" rel="noopener noreferrer">Ir para o pagamento</a>`;
+    setTimeout(() => location.replace(d.checkout), 900);
+    return;
+  }
+  card.innerHTML = `${cabecalho(d)}<div class="estado estado--wait"><span><b>Aguardando pagamento</b>Pague no Pix ou em até 12x no cartão pela InfinitePay.</span></div>
     ${d.checkout ? `<a class="btn" href="${esc(d.checkout)}" rel="noopener noreferrer">Pagar agora</a>` : ''}`;
 }
 render();

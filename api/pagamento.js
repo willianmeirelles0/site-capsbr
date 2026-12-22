@@ -13,6 +13,7 @@ import { json } from './_lib/auth.js';
 import { storeKind } from './_lib/store.js';
 import { audit } from './_lib/audit.js';
 import { getCatalog } from './_lib/catalog.js';
+import { registrarAbertura } from './_lib/atividade.js';
 import {
   getCobranca, tokenValido, pagamentosConfigurado, processarInfinitePay, refPedido, reciboOk, ErroPagamento, SISTEMA, expirada,
 } from './_lib/cobrancas.js';
@@ -61,6 +62,10 @@ export async function GET(req) {
     const { cob, erro } = await carregar(req);
     if (erro) return erro;
     const sp = params(req), tx = sp.get('transaction_nsu'), slug = sp.get('slug') || sp.get('invoice_slug');
+    // a página manda a=1 só quando o cliente abre o link (não na volta da InfinitePay nem nas novas tentativas)
+    if (sp.get('a') === '1' && sp.get('interno') !== '1' && !tx) {
+      try { await registrarAbertura({ tipo: 'pagamento', ref: cob.id, vendaId: cob.vendaId, vendedorId: cob.vendedorId || null }); } catch (err) { console.error('[pagamento] abertura', err.message); }
+    }
     if (cob.metodo === 'infinitepay' && !['pago', 'estornada'].includes(cob.status) && tx && slug) {
       try {
         const res = await processarInfinitePay(cob, { transactionNsu: tx, slug, receiptUrl: sp.get('receipt_url') }, { origem: 'retorno' });
