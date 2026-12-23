@@ -43,9 +43,17 @@
    GET  ?r=tiny-pesos                 → embalagens e pesos por fórmula (só no painel)
    PUT  ?r=tiny-pesos { embalagens, produtos } → salva os pesos (gramas)
    POST ?r=tiny-pesos { codigos }     → envia os pesos ao Tiny (até 5 por chamada)
+   GET/PUT ?r=tiny-vendas             → pedidos automáticos, frete na nota, contas a receber
+   GET  ?r=tiny-opcoes                → formas de recebimento e categorias do Tiny
+   POST ?r=tiny-pedido { vendaId }    → envia o pedido da venda ao Tiny (uma vez só)
+   POST ?r=tiny-nota-gerar { vendaId } → cria a nota no Tiny como rascunho (só com tudo pago)
+   POST ?r=tiny-nota-emitir { vendaId, confirmarValor } → manda a nota conferida para a SEFAZ
+   POST ?r=tiny-nota-atualizar { vendaId } → consulta a nota; autorizada, a venda vira Faturado
+   POST ?r=tiny-contas { vendaId }    → lança no Tiny os pagamentos da venda que faltam
    O cron diário também confere os estornos dos pagamentos pela InfinitePay e renova a ligação com o Tiny.
    Cancelar ou devolver a venda cancela as cobranças em aberto dela. */
 import crypto from 'node:crypto';
+import { getCfgVendas, salvarCfgVendas, opcoesTiny, enviarPedido, gerarNota, emitirNota, sincronizarNota, lancarConta, aposStatus, cronVendasTiny, tinyDaVenda, TINY } from '../_lib/tinyVendas.js';
 import { guarded, json } from '../_lib/auth.js';
 import { getCatalog } from '../_lib/catalog.js';
 import { getProposta, saveProposta, listPropostas } from '../_lib/store.js';
@@ -118,6 +126,7 @@ async function cron(req) {
   if (!crypto.timingSafeEqual(hash(req.headers.get('authorization') || ''), hash(`Bearer ${segredo}`))) return json({ error: 'Não autorizado.' }, 401);
   const estornos = await cronEstornos();
   const tiny = await cronTiny();
+  try { tiny.vendas = await cronVendasTiny(); } catch (err) { console.error('[cron] tiny vendas', err && err.message); tiny.vendas = { erro: true }; }
   const cfg = await getPlanilhaCfg();
   if (!planilhaLigada(cfg) || !cfg.auto) return json({ ok: true, estornos, tiny, feito: 'nada na planilha: desligada ou sem sincronização automática' });
   try {
@@ -158,6 +167,18 @@ async function rotaTiny(req, r, body) {
       await audit({ ator: ADMIN, acao: 'tiny.pesos', alvo: `${res.embalagens.length} embalagens, ${res.itens.filter(i => i.liquidoG).length} pesos líquidos` });
       return json(res);
     }
+    if (r === 'tiny-vendas' && req.method !== 'POST') {
+      if (req.method === 'GET') return json(await getCfgVendas());
+      const antes = await getCfgVendas();
+      const cfg = await salvarCfgVendas(body);
+      const mud = [];
+      if (cfg.pedidosAtivo !== antes.pedidosAtivo) mud.push(`pedidos automáticos ${cfg.pedidosAtivo ? 'ligados' : 'desligados'}`);
+      if (cfg.contasAtivo !== antes.contasAtivo) mud.push(`contas a receber ${cfg.contasAtivo ? 'ligadas' : 'desligadas'}`);
+      if (cfg.frete !== antes.frete) mud.push(`frete ${cfg.frete}`);
+      await audit({ ator: ADMIN, acao: 'tiny.vendas', alvo: mud.join(', ') || 'formas e categoria' });
+      return json(cfg);
+    }
+    if (req.method === 'GET' && r === 'tiny-opcoes') return json(await opcoesTiny());
     if (req.method === 'PUT' && r === 'tiny') {
       const res = await salvarFiscal(body);
       if (res.error) return json({ error: res.error }, 422);
@@ -173,6 +194,36 @@ async function rotaTiny(req, r, body) {
     }
     if (r === 'tiny-testar') { await testarConexao(); return json(await statusTiny(req)); }
     if (r === 'tiny-desconectar') { await desconectarTiny(); await audit({ ator: ADMIN, acao: 'tiny.desconectar', alvo: 'Tiny' }); return json(await statusTiny(req)); }
+    if (['tiny-pedido', 'tiny-nota-gerar', 'tiny-nota-emitir', 'tiny-nota-atualizar', 'tiny-contas'].includes(r)) {
+      const id = String(body.vendaId || '');
+      const v0 = await getVenda(id);
+      if (!v0) return json({ error: 'Venda não encontrada.' }, 404);
+      const antes = v0.status;
+      let detalhe = '', erroContas = '';
+      try {
+      if (r === 'tiny-pedido') { const v = await enviarPedido(id, { origem: 'admin' }); detalhe = `pedido ${v.tiny.pedido.numero || v.tiny.pedido.id}`; }
+      else if (r === 'tiny-nota-gerar') { const v = await gerarNota(id); detalhe = `nota ${(v.tiny.nota && v.tiny.nota.numero) || ''} gerada (rascunho)${v.tiny.nota && v.tiny.nota.adotada ? ', já existia no Tiny' : ''}`; }
+      else if (r === 'tiny-nota-emitir') { const v = await emitirNota(id, { confirmarValor: body.confirmarValor === true }); detalhe = `nota ${v.tiny.nota.numero}: ${v.tiny.nota.situacao}`; }
+      else if (r === 'tiny-nota-atualizar') { const v = await sincronizarNota(id); detalhe = v.tiny && v.tiny.nota ? `nota ${v.tiny.nota.numero || ''}: ${v.tiny.nota.situacao || v.tiny.nota.estado}` : 'sem nota'; }
+      else {
+        let n = 0;
+        for (const c of await cobrancasDaVenda(id)) {
+          if (c.status !== 'pago' || (c.tiny && c.tiny.baixadaEm)) continue;
+          try { await lancarConta(c.id); n++; } catch (err) { if (!(err instanceof ErroTiny)) throw err; erroContas = err.message; }
+        }
+        detalhe = `${n} contas lançadas${erroContas ? `, erro: ${erroContas}` : ''}`;
+      }
+      } catch (err) {
+        // toda tentativa de nota fica registrada, inclusive as recusadas
+        if (err instanceof ErroTiny) await audit({ ator: ADMIN, acao: r.replace(/-/g, '.'), alvo: `venda ${id}`, resultado: 'erro', detalhe: err.message });
+        throw err;
+      }
+      const depois = await getVenda(id);
+      await audit({ ator: ADMIN, acao: r.replace(/-/g, '.'), alvo: `venda ${id}`, detalhe });
+      if (depois.status !== antes) await audit({ ator: TINY, acao: `venda.status.${depois.status}`, alvo: id, detalhe: 'nota fiscal autorizada no Tiny' });
+      if (erroContas) return json({ error: erroContas, venda: await vendaAdminDe(id) }, 409);
+      return json(await vendaAdminDe(id));
+    }
     if (r === 'tiny-pesos') {
       const { catalog } = await getCatalog();
       const res = await enviarPesos(catalog, body.codigos);
@@ -243,10 +294,13 @@ async function listarAprovacoes() {
 
 /* ---------- vendas e comissões ---------- */
 const ATOR_ADMIN = { tipo: 'admin', id: 'admin', nome: 'Admin' };
-function vendaAdmin(v, dados, cobs = []) {
-  return { ...v, comissao: { valor: comissaoDaVenda(v), pago: dados ? valorPagoDe(dados, `v:${v.id}`) : undefined }, pagamento: resumoPagamento(v, cobs) };
+function vendaAdmin(v, dados, cobs = [], cfgTiny = null) {
+  const pagamento = resumoPagamento(v, cobs);
+  const out = { ...v, comissao: { valor: comissaoDaVenda(v), pago: dados ? valorPagoDe(dados, `v:${v.id}`) : undefined }, pagamento };
+  if (cfgTiny) out.tinyInfo = tinyDaVenda(v, cobs.filter(c => c.vendaId === v.id), pagamento, cfgTiny);
+  return out;
 }
-const vendaAdminDe = async id => { const v = await getVenda(id); return v ? vendaAdmin(v, await getDadosComissao(v.vendedorId), await cobrancasDaVenda(id)) : null; };
+const vendaAdminDe = async id => { const v = await getVenda(id); return v ? vendaAdmin(v, await getDadosComissao(v.vendedorId), await cobrancasDaVenda(id), await getCfgVendas()) : null; };
 async function infoPagamentos(req) {
   return { cfg: await getCfgPagamentos(), configurado: pagamentosConfigurado(), apiKey: apiKeyConfigurada(), parcelasAssumidas: PARCELAS_ASSUMIDAS, site: baseUrl(req) };
 }
@@ -324,7 +378,8 @@ const getAdmin = guarded(async req => {
     const [vendas, cobs] = await Promise.all([listVendas(), listCobrancas()]);
     const dados = new Map();
     for (const vid of new Set(vendas.map(v => v.vendedorId))) dados.set(vid, await getDadosComissao(vid));
-    return json({ vendas: vendas.map(v => vendaAdmin(v, dados.get(v.vendedorId), cobs)), status: STATUS, vendedores: (await listUsers()).map(u => ({ id: u.id, nome: u.nome, ativo: u.ativo })) });
+    const cfgTiny = await getCfgVendas();
+    return json({ vendas: vendas.map(v => vendaAdmin(v, dados.get(v.vendedorId), cobs, cfgTiny)), status: STATUS, vendedores: (await listUsers()).map(u => ({ id: u.id, nome: u.nome, ativo: u.ativo })) });
   }
   if (r === 'comissoes') {
     const sp = new URL(req.url).searchParams, vid = sp.get('vendedor');
@@ -466,6 +521,10 @@ export const POST = guarded(async req => {
       const enc = await encerrarCobrancasDaVenda(v.id, ATOR_ADMIN, res.doc.status === 'cancelado' ? 'Venda cancelada' : 'Venda devolvida');
       if (enc.canceladas) await audit({ ator: ADMIN, acao: 'cobranca.cancelar', alvo: `venda ${v.id}`, detalhe: `${enc.canceladas} em aberto, junto com a venda` });
     }
+    if (['sinal_pago', 'em_producao'].includes(res.doc.status)) {
+      const t = await aposStatus(v.id);
+      if (t) await audit({ ator: TINY, acao: 'tiny.pedido', alvo: `venda ${v.id}`, resultado: t === 'pedido' ? 'ok' : 'erro', detalhe: t === 'pedido' ? 'enviado ao marcar o sinal pago' : t });
+    }
     if (res.doc.status === 'faturado' && res.doc.datas.pagoIntegralEm) {
       // já estava pago por inteiro: quita na hora
       const auto = await atualizarVenda(v.id, { ator: AUTOMATICO, nota: 'Pagamento integral já recebido' });
@@ -604,6 +663,7 @@ export const DELETE = guarded(async req => {
     const pago = valorPagoDe(await getDadosComissao(v.vendedorId), `v:${v.id}`);
     if (!(v.status === 'rascunho' || (v.status === 'cancelado' && !pago))) return json({ error: 'Só dá para excluir rascunhos e vendas canceladas sem comissão paga. Cancele a venda antes.' }, 409);
     if ((await cobrancasDaVenda(v.id)).some(c => c.status === 'pago')) return json({ error: 'Esta venda tem pagamento do cliente que não foi estornado. Estorne no app da InfinitePay (ou devolva o Pix), use "Registrar estorno" no pagamento e depois exclua.' }, 409);
+    if (v.tiny && v.tiny.nota && (v.tiny.nota.id || v.tiny.nota.estado)) return json({ error: 'Esta venda tem nota fiscal no Tiny. Ela fica no painel como registro; trate a nota direto no Tiny.' }, 409);
     await excluirCobrancasDaVenda(v.id);
     await deleteVenda(v.id);
     await audit({ ator: ADMIN, acao: 'venda.excluir', alvo: v.id, detalhe: v.status });

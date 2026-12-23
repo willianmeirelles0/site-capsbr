@@ -437,7 +437,19 @@ export async function processarInfinitePay(cob, ref = {}, { fetchImpl = fetch, o
     await avisarPago(out);
     return { cob: out, estado: 'pago', venda, aEstornar: !!out.pagaComVendaEncerrada };
   });
+  if (r.estado === 'pago') r.tiny = await posPagamento(r.cob);
   return r.ocupada ? { cob, estado: 'ocupada' } : r;
+}
+
+/**
+ * Depois de um pagamento confirmado: pedido e conta a receber no Tiny (Fase 4B/4C).
+ * Nunca atrasa nem derruba a confirmação: tempo curto e erros só registrados na venda.
+ */
+async function posPagamento(cob) {
+  try {
+    const { aposPagamento } = await import('./tinyVendas.js');
+    return await Promise.race([aposPagamento(cob), new Promise(r => setTimeout(() => r({ feito: ['tempo esgotado: o cron completa'] }), 7000))]);
+  } catch (err) { console.error('[cobrancas] tiny', err && err.message); return { feito: [] }; }
 }
 
 /** aviso no feed de atividade (nunca impede a confirmação) */
@@ -469,6 +481,7 @@ export async function registrarRecebimento(cob, { data, obs, ator }) {
     await avisarPago(out);
     return { cob: out, venda };
   });
+  if (r.cob) r.tiny = await posPagamento(r.cob);
   return r.ocupada ? { error: 'Esta cobrança está sendo atualizada. Tente de novo.', status: 409 } : r;
 }
 

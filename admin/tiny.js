@@ -27,14 +27,48 @@ const SIT = {
 
 /** monta o card; devolve { carregar } */
 export function montarTiny({ mount, api, toast, sessaoExpirou, onMudou = () => {} }) {
-  const st = { s: null, prev: null, marcados: new Set(), rodando: false, log: [] };
+  const st = { s: null, prev: null, marcados: new Set(), rodando: false, log: [], cfg: null, opcoes: null };
   const $ = sel => mount.querySelector(sel);
 
   async function carregar() {
     const r = await api(`${ROTA}?r=tiny`);
     if (sessaoExpirou(r)) return;
     if (!r.ok) { mount.innerHTML = `<div class="card__head"><div><h3>Tiny ERP</h3><p class="err">${esc(r.data.error || 'Erro ao carregar.')}</p></div></div>`; return; }
-    st.s = r.data; render();
+    st.s = r.data;
+    // tudo antes de desenhar, para um redesenho não apagar o que o Admin já marcou
+    const [c, o] = await Promise.all([api(`${ROTA}?r=tiny-vendas`), st.s.conectado && !st.opcoes ? api(`${ROTA}?r=tiny-opcoes`) : null]);
+    st.cfg = c.ok ? c.data : null;
+    if (o && o.ok) st.opcoes = o.data;
+    render();
+  }
+
+  /* pedidos, notas e contas a receber (4B/4C) */
+  function renderVendas() {
+    const box = $('#tnVendas'); if (!box) return;
+    const c = st.cfg;
+    if (!c) { box.innerHTML = ''; return; }
+    const o = st.opcoes || { formas: [], categorias: [] };
+    const sel = (id, lista, atual, vazio) => `<select id="${id}"><option value="">${vazio}</option>${lista.map(x => `<option value="${x.id}" ${Number(atual) === Number(x.id) ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</select>`;
+    box.innerHTML = `
+      <h4 class="vsub mt">Pedidos e notas</h4>
+      <label class="switch-row mt"><input type="checkbox" id="tnPedAuto" ${c.pedidosAtivo ? 'checked' : ''}><span class="switch"></span><span><b>Enviar o pedido ao Tiny quando a venda chegar em Sinal pago</b><small>${c.pedidosAtivo && c.pedidosDesde ? `Ligado em ${esc(dh(c.pedidosDesde))}. Só as vendas com sinal pago depois disso vão sozinhas; as anteriores têm o botão "Enviar pedido ao Tiny" na venda (confira antes se já não foram lançadas à mão).` : 'Vai sem nota. A nota fiscal só sai quando o cliente pagar tudo, pelo botão "Gerar nota no Tiny" na venda.'}</small></span></label>
+      <div class="tv-cfg grid">
+        <label class="field"><span>Frete na nota</span><select id="tnFrete">
+          <option value="diluido" ${c.frete !== 'destacado' ? 'selected' : ''}>Diluído no preço das unidades</option>
+          <option value="destacado" ${c.frete === 'destacado' ? 'selected' : ''}>Destacado (campo frete da nota)</option></select></label>
+        <label class="field"><span>Enviar a nota por e-mail ao cliente</span><select id="tnEmail"><option value="0" ${c.enviarEmail ? '' : 'selected'}>Não</option><option value="1" ${c.enviarEmail ? 'selected' : ''}>Sim, pelo Tiny</option></select></label>
+      </div>
+      <p class="hint">O preço por unidade na nota soma produto, rótulo, ANVISA e arte${c.frete !== 'destacado' ? ' e a parte do frete' : ''}, dividido pela quantidade. Os centavos do arredondamento entram como desconto ou outras despesas, para o total bater com a venda.</p>
+
+      <h4 class="vsub mt">Contas a receber</h4>
+      <label class="switch-row mt"><input type="checkbox" id="tnContas" ${c.contasAtivo ? 'checked' : ''}><span class="switch"></span><span><b>Lançar cada pagamento confirmado como conta a receber já recebida</b><small>${c.contasAtivo && c.contasDesde ? `Ligado em ${esc(dh(c.contasDesde))}. Pagamentos confirmados antes disso não vão sozinhos (botão "Lançar no Tiny" na venda).` : 'Sinal e saldo, pela InfinitePay ou Pix direto. Na primeira nota real, confira no Tiny se a nota não criou contas também (para não ficar em dobro).'}</small></span></label>
+      <div class="tv-cfg grid">
+        <label class="field"><span>Forma de recebimento: Pix</span>${sel('tnFPix', o.formas, c.formaPix, '(não informar)')}</label>
+        <label class="field"><span>Forma de recebimento: cartão</span>${sel('tnFCartao', o.formas, c.formaCartao, '(não informar)')}</label>
+        <label class="field"><span>Categoria</span>${sel('tnCat', o.categorias, c.categoria, '(não informar)')}</label>
+      </div>
+      ${st.s.conectado && !st.opcoes ? '<p class="hint">Não foi possível carregar as formas e categorias do Tiny. Recarregue a página para tentar de novo.</p>' : ''}
+      <div class="acts mt"><button type="button" class="btn btn--ghost btn--sm" data-t="vendas" ${st.s.conectado ? '' : 'disabled'}>Salvar pedidos e contas</button></div>`;
   }
 
   function cabecalho(s) {
@@ -75,8 +109,10 @@ export function montarTiny({ mount, api, toast, sessaoExpirou, onMudou = () => {
       <h4 class="vsub mt">Produtos no Tiny</h4>
       <p class="muted">Compara o catálogo com o Tiny pelo código (C-002, L-005...). Cada produto entra com o código, o nome com o tamanho, a unidade, o NCM, a origem e o preço por unidade da menor faixa. Produtos que já existem no Tiny não são criados de novo. Preço abaixo de R$ 1 fica desmarcado para você conferir.</p>
       <div class="acts"><button type="button" class="btn btn--ghost" data-t="comparar" ${s.conectado ? '' : 'disabled'}>Comparar com o Tiny</button></div>
-      <div id="tnProd"></div>`;
+      <div id="tnProd"></div>
+      <div id="tnVendas"></div>`;
     if (st.prev) renderPrevia();
+    renderVendas();
   }
 
   function renderPrevia() {
@@ -179,6 +215,17 @@ export function montarTiny({ mount, api, toast, sessaoExpirou, onMudou = () => {
       if (!r.ok) return toast(r.data.error || 'Erro ao salvar.', 'err');
       st.s = r.data; render(); toast('Dados fiscais salvos.', 'ok');
       if (st.prev) comparar();
+    } else if (t === 'vendas') {
+      const liga = $('#tnPedAuto').checked && !st.cfg.pedidosAtivo, ligaC = $('#tnContas').checked && !st.cfg.contasAtivo;
+      if (liga && !confirm('Ligar o envio automático de pedidos? A partir de agora, toda venda que chegar em Sinal pago vai para o Tiny como pedido aprovado (sem nota).')) return;
+      if (ligaC && !confirm('Ligar o lançamento das contas a receber? A partir de agora, cada pagamento confirmado vira uma conta já recebida no Tiny.')) return;
+      const r = await api(`${ROTA}?r=tiny-vendas`, { method: 'PUT', body: {
+        pedidosAtivo: $('#tnPedAuto').checked, contasAtivo: $('#tnContas').checked, frete: $('#tnFrete').value, enviarEmail: $('#tnEmail').value === '1',
+        formaPix: $('#tnFPix').value || null, formaCartao: $('#tnFCartao').value || null, categoria: $('#tnCat').value || null,
+      } });
+      if (sessaoExpirou(r)) return;
+      if (!r.ok) return toast(r.data.error || 'Erro ao salvar.', 'err');
+      st.cfg = r.data; renderVendas(); toast('Pedidos e contas salvos.', 'ok');
     } else if (t === 'comparar') comparar();
     else if (t === 'um') { const c = st.prev.itens.find(i => i.situacao === 'falta' && i.preco >= 1); if (c) cadastrar([c.codigo]); }
     else if (t === 'todos') {

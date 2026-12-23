@@ -588,7 +588,11 @@ function proximaAcao(v) {
       if (p.expiradas) return 'O link do sinal venceu. Gere um link novo.';
       return 'Gere o link do sinal e envie ao cliente.';
     case 'sinal_pago': return 'Sinal pago. A CapsBR inicia a produção.';
-    case 'em_producao': return 'Em produção. Mantenha o cliente informado do prazo.';
+    case 'em_producao':
+      // a nota fiscal só sai com tudo pago: o saldo já pode ser cobrado durante a produção
+      if (p.pagoIntegral) return 'Em produção e pago por inteiro. A nota fiscal sai quando o pedido for despachado.';
+      if (p.pendentes) return `Em produção. Link do saldo enviado (${brl(p.saldo)}): a nota fiscal sai quando o cliente pagar.`;
+      return `Em produção. Cobre o saldo de ${brl(p.saldo)}: a nota fiscal só sai com tudo pago.`;
     case 'faturado':
       if (p.pagoIntegral) return 'Pago por inteiro. Aguardando a compensação para liberar a comissão.';
       if (p.pendentes) return `Link do saldo enviado (${brl(p.saldo)}). Acompanhe o pagamento.`;

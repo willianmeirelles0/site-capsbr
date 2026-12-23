@@ -10,6 +10,7 @@ import { OBJETIVOS, objetivosDe, objetivosDaBusca } from './objetivos.js';
 import { montarSino, textoAbertura, rastreada } from './atividade.js';
 import { montarTiny } from './tiny.js';
 import { montarPesos } from './pesos.js';
+import { painelTiny, seloTiny } from './tinyVenda.js';
 import { enderecoHTML, lerEndereco, ligarCep } from './endereco.js';
 const OBJ_NOME = Object.fromEntries(OBJETIVOS.map(o => [o.id, o.nome]));
 
@@ -1390,7 +1391,7 @@ function renderVendasAdm() {
   $('#vaBody').innerHTML = list.map(v => `<tr data-id="${esc(v.id)}">
     <td><b>${esc((v.cliente && v.cliente.nome) || '(sem nome)')}</b>${v.vendaInterna ? ' <span class="st">interna</span>' : ''}<br><small class="muted">${v.itens.length} ${v.itens.length === 1 ? 'fórmula' : 'fórmulas'}${v.aprovacao && v.aprovacao.status === 'pendente' ? ' · desconto em aprovação' : ''}</small></td>
     <td>${esc(v.vendedorNome || '')}</td>
-    <td>${vstPill(v.status)}</td>
+    <td>${vstPill(v.status)}${seloTiny(v) ? `<br>${seloTiny(v)}` : ''}</td>
     <td class="num">${brl(v.totais.total)}</td>
     <td class="num">${recebidoTxt(v)}</td>
     <td class="num">${brl(v.comissao.valor)}${v.comissao.pago ? `<br><small class="muted">paga ${brl(v.comissao.pago)}</small>` : v.comissaoAjuste ? '<br><small class="muted">ajustada</small>' : ''}</td>
@@ -1448,6 +1449,7 @@ function renderVendaAdm() {
       ${d.pagoIntegralEm && !['faturado', 'quitado', 'cancelado', 'devolvido'].includes(v.status) ? '<p class="hint">O cliente já pagou tudo. Quando a venda for marcada como faturada, ela vira "Quitado" sozinha.</p>' : ''}
     </div>
     ${v.status !== 'rascunho' ? '<div class="dsec" id="vaCob"></div>' : ''}
+    ${v.tinyInfo && v.status !== 'rascunho' ? '<div class="dsec tv" id="vaTiny"></div>' : ''}
     <div class="dsec">
       <h4>Cliente</h4>
       <div class="grid2">
@@ -1513,6 +1515,20 @@ function renderVendaAdm() {
           va.aberta = d.venda; renderVendaAdm();
           if (mudouStatus) toast(`Status da venda: ${VSTN[d.venda.status]}.`, 'ok');
         } else if (d.venda && va.aberta && d.venda.id === va.aberta.id) va.aberta = d.venda;
+      },
+    });
+  }
+  if ($('#vaTiny')) {
+    const pt = painelTiny($('#vaTiny'), v, {
+      api, toast,
+      sessaoExpirou: r => { if (r.status === 401) { showLogin('Sua sessão expirou. Entre de novo.'); return true; } return false; },
+      onMudou: d => {
+        loadVendasAdm();
+        if (!va.aberta || d.id !== va.aberta.id) return;
+        const mudouStatus = d.status !== va.aberta.status;
+        va.aberta = d;
+        if (mudouStatus) { renderVendaAdm(); toast(`Status da venda: ${VSTN[d.status]}.`, 'ok'); }
+        else pt.atualizar(d);
       },
     });
   }

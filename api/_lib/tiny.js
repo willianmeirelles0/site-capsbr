@@ -19,7 +19,7 @@ const CFG_KEY = 'capsbr:tiny:cfg';
 const TOKEN_KEY = 'capsbr:tiny:token';
 const PRODUTOS_KEY = 'capsbr:tiny:produtos';
 const STATE_KEY = s => `capsbr:tiny:state:${s}`;
-const TIMEOUT = 20000;
+const TIMEOUT = 8000; // as funções da Vercel têm prazo curto
 export const LOTE_PRODUTOS = 5;
 
 const clientId = () => String(process.env.TINY_CLIENT_ID || '').trim();
@@ -176,7 +176,7 @@ export async function tinyApi(method, path, body, { tentativa = 0 } = {}) {
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(TIMEOUT),
     });
-  } catch { throw new ErroTiny('O Tiny não respondeu. Tente de novo em instantes.'); }
+  } catch { throw new ErroTiny('O Tiny não respondeu. Tente de novo em instantes.', { status: 504, codigo: 'sem_resposta' }); }
   if (r.status === 401 && tentativa === 0) { await renovar({ forcar: true }); return tinyApi(method, path, body, { tentativa: 1 }); }
   const texto = await r.text();
   const data = texto ? parseJSON(texto) : {};
@@ -199,6 +199,15 @@ export async function testarConexao() {
   await saveCfgTiny({ ...cfg, conta, erro: '' });
   return { conta };
 }
+
+/** há uma ligação válida (sem chamar o Tiny) */
+export async function estaConectado() {
+  if (!tinyConfigurado()) return false;
+  const t = await getToken();
+  return !!t && t.refreshExp > Date.now();
+}
+/** o resultado de uma chamada que falhou é incerto (o Tiny pode ter feito a operação) */
+export const incerto = err => err instanceof ErroTiny && (err.codigo === 'sem_resposta' || /^http5/.test(err.codigo || ''));
 
 /** situação para o card do Admin (nunca inclui tokens) */
 export async function statusTiny(req) {
@@ -236,8 +245,8 @@ export function produtoParaTiny(p, cfg, pesos) {
   return out;
 }
 
-async function getMapaProdutos() { return parseJSON(await kvGet(PRODUTOS_KEY)) || {}; }
-async function saveMapaProdutos(m) { await kvSet(PRODUTOS_KEY, JSON.stringify(m)); }
+export async function getMapaProdutos() { return parseJSON(await kvGet(PRODUTOS_KEY)) || {}; }
+export async function saveMapaProdutos(m) { await kvSet(PRODUTOS_KEY, JSON.stringify(m)); }
 
 /** todos os produtos do Tiny, por código (sku) */
 export async function listarProdutosTiny() {
