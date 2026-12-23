@@ -224,12 +224,16 @@ export function precoLista(p) {
 }
 export const descricaoProduto = p => [p.titulo, p.tamanho ? `(${p.tamanho})` : ''].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 120);
 /** o que vai para o Tiny: código, nome, unidade, dados fiscais e preço de lista. Nada de custo ou fornecedor. */
-export function produtoParaTiny(p, cfg) {
-  return {
+export function produtoParaTiny(p, cfg, pesos) {
+  const out = {
     sku: String(p.id), descricao: descricaoProduto(p), tipo: 'S',
     unidade: cfg.unidade || 'UN', ncm: cfg.ncm, origem: Number(cfg.origem) || 0,
     precos: { preco: precoLista(p) },
   };
+  // pesos já preenchidos vão junto no cadastro (em kg, como o Tiny guarda)
+  const pr = pesos && pesos.produtos[p.id], bruto = pesos ? pesoBruto(pr, pesos.embalagens) : null;
+  if (pr && pr.liquidoG > 0 && bruto) out.dimensoes = { pesoLiquido: Math.round(pr.liquidoG) / 1000, pesoBruto: Math.round(bruto) / 1000 };
+  return out;
 }
 
 async function getMapaProdutos() { return parseJSON(await kvGet(PRODUTOS_KEY)) || {}; }
@@ -268,7 +272,7 @@ export async function previaProdutos(catalog) {
 
 /** cadastra até LOTE_PRODUTOS produtos por chamada (a tela repete até acabar) */
 export async function cadastrarProdutos(catalog, codigos) {
-  const cfg = await getCfgTiny();
+  const [cfg, pesos] = await Promise.all([getCfgTiny(), getPesos()]);
   const lista = [...new Set((Array.isArray(codigos) ? codigos : []).map(c => String(c || '').trim().toUpperCase()))].filter(Boolean).slice(0, LOTE_PRODUTOS);
   if (!lista.length) return { resultados: [] };
   const mapa = await getMapaProdutos();
@@ -277,7 +281,7 @@ export async function cadastrarProdutos(catalog, codigos) {
     const p = catalog.products.find(x => String(x.id).toUpperCase() === codigo);
     if (!p) { resultados.push({ codigo, ok: false, erro: 'Código fora do catálogo.' }); continue; }
     if (mapa[codigo]) { resultados.push({ codigo, ok: true, id: mapa[codigo], jaExistia: true }); continue; }
-    const env = produtoParaTiny(p, cfg);
+    const env = produtoParaTiny(p, cfg, pesos);
     if (!(env.precos.preco > 0)) { resultados.push({ codigo, ok: false, erro: 'Produto sem preço no catálogo.' }); continue; }
     try {
       // confere antes de criar, para nunca duplicar
@@ -286,6 +290,7 @@ export async function cadastrarProdutos(catalog, codigos) {
       if (ja) { mapa[codigo] = ja.id; resultados.push({ codigo, ok: true, id: ja.id, jaExistia: true }); continue; }
       const criado = await tinyApi('POST', '/produtos', env);
       mapa[codigo] = criado.id;
+      if (env.dimensoes) pesos.enviados[p.id] = { assinatura: assinatura(pesos.produtos[p.id].liquidoG, pesoBruto(pesos.produtos[p.id], pesos.embalagens)), em: new Date().toISOString() };
       resultados.push({ codigo, ok: true, id: criado.id });
     } catch (err) {
       if (!(err instanceof ErroTiny)) throw err;
@@ -294,5 +299,158 @@ export async function cadastrarProdutos(catalog, codigos) {
     }
   }
   await saveMapaProdutos(mapa);
+  if (Object.keys(pesos.enviados).length) await savePesos(pesos);
+  return { resultados };
+}
+
+/* ---------- pesos para a nota fiscal ----------
+   Por unidade, em gramas no painel (o Tiny guarda em kg). Bruto = líquido + embalagem vazia.
+   Ficam só no painel: não aparecem no site nem para o vendedor. */
+const PESOS_KEY = 'capsbr:tiny:pesos';
+const MAX_EMB = 60;
+const num = v => { const n = typeof v === 'number' ? v : Number(String(v ?? '').replace(/\s/g, '').replace(',', '.')); return Number.isFinite(n) ? n : NaN; };
+const gramas = (v, max) => { if (v === null || v === undefined || v === '') return null; const n = num(v); return n > 0 && n <= max ? Math.round(n * 10) / 10 : NaN; };
+const tamanhoBase = t => String(t || '').replace(/^\s*pó\s*·\s*/i, '').replace(/\s+/g, ' ').trim();
+/** nome sugerido da embalagem pelo tamanho da fórmula */
+export function embalagemSugerida(p) {
+  const t = tamanhoBase(p.tamanho);
+  if (!t) return 'Embalagem padrão';
+  if (/sach/i.test(t)) return `Caixa ${t}`;
+  if (/ml\b/i.test(t)) return `Frasco ${t}`;
+  return `Pote ${t}`;
+}
+/** peso líquido que sai do próprio tamanho (pós e sachês em gramas) */
+export function liquidoDoTamanho(p) {
+  const t = tamanhoBase(p.tamanho).toLowerCase();
+  let m = t.match(/^(\d+)\s*sach[êe]s?\s*de\s*([\d.,]+)\s*g$/);
+  if (m) return Math.round(Number(m[1]) * num(m[2]) * 10) / 10;
+  m = t.match(/^([\d.,]+)\s*(kg|g)$/);
+  if (m) { const n = num(m[1]) * (m[2] === 'kg' ? 1000 : 1); return n > 0 ? Math.round(n * 10) / 10 : null; }
+  return null;
+}
+const slugEmb = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'emb';
+
+export async function getPesos() {
+  const d = parseJSON(await kvGet(PESOS_KEY)) || {};
+  return { embalagens: Array.isArray(d.embalagens) ? d.embalagens : [], produtos: d.produtos && typeof d.produtos === 'object' ? d.produtos : {}, enviados: d.enviados && typeof d.enviados === 'object' ? d.enviados : {} };
+}
+async function savePesos(d) { await kvSet(PESOS_KEY, JSON.stringify(d)); }
+
+/** primeira vez: uma embalagem por tamanho, já ligada às fórmulas (sem peso; o Admin pesa e preenche) */
+function semear(d, catalog) {
+  if (d.embalagens.length) return d;
+  const usados = new Set();
+  for (const p of catalog.products.filter(x => x.ativo !== false)) {
+    const nome = embalagemSugerida(p);
+    let id = slugEmb(nome);
+    if (!usados.has(id)) { usados.add(id); d.embalagens.push({ id, nome, pesoG: null }); }
+    if (!d.produtos[p.id]) d.produtos[p.id] = { liquidoG: null, embalagem: id };
+    else if (!d.produtos[p.id].embalagem) d.produtos[p.id].embalagem = id;
+  }
+  return d;
+}
+export function pesoBruto(prod, embs) {
+  if (!prod || !(prod.liquidoG > 0)) return null;
+  const e = embs.find(x => x.id === prod.embalagem);
+  return e && e.pesoG > 0 ? Math.round((prod.liquidoG + e.pesoG) * 10) / 10 : null;
+}
+const assinatura = (liq, bruto) => `${liq}|${bruto}`;
+
+/** tela de pesos: embalagens e uma linha por fórmula ativa */
+export async function verPesos(catalog) {
+  const d = semear(await getPesos(), catalog);
+  const mapa = await getMapaProdutos();
+  const itens = catalog.products.filter(p => p.ativo !== false).map(p => {
+    const pr = d.produtos[p.id] || { liquidoG: null, embalagem: '' };
+    const bruto = pesoBruto(pr, d.embalagens);
+    const env = d.enviados[p.id];
+    return {
+      codigo: p.id, descricao: descricaoProduto(p), tamanho: p.tamanho || '', tipo: p.tipo,
+      liquidoG: pr.liquidoG ?? null, embalagem: pr.embalagem || '', brutoG: bruto, sugeridoG: liquidoDoTamanho(p),
+      noTiny: !!mapa[String(p.id).toUpperCase()],
+      tiny: !env ? 'nao' : env.assinatura === assinatura(pr.liquidoG, bruto) ? 'ok' : 'desatualizado',
+      enviadoEm: env ? env.em : null,
+    };
+  });
+  const uso = {};
+  for (const i of itens) if (i.embalagem) uso[i.embalagem] = (uso[i.embalagem] || 0) + 1;
+  return { embalagens: d.embalagens.map(e => ({ ...e, usos: uso[e.id] || 0 })), itens, lote: LOTE_PRODUTOS };
+}
+
+/** salva embalagens e pesos líquidos; devolve a tela atualizada */
+export async function salvarPesos(catalog, body = {}) {
+  const d = semear(await getPesos(), catalog);
+  if (Array.isArray(body.embalagens)) {
+    if (body.embalagens.length > MAX_EMB) throw new ErroTiny(`No máximo ${MAX_EMB} embalagens.`, { status: 422 });
+    const out = [], ids = new Set();
+    for (const e of body.embalagens) {
+      const nome = String((e && e.nome) || '').replace(/\s+/g, ' ').trim().slice(0, 50);
+      if (!nome) throw new ErroTiny('Toda embalagem precisa de um nome.', { status: 422 });
+      const pesoG = gramas(e.pesoG, 5000);
+      if (Number.isNaN(pesoG)) throw new ErroTiny(`Peso inválido na embalagem "${nome}" (gramas, até 5 kg).`, { status: 422 });
+      let id = String(e.id || '').trim().slice(0, 50) || slugEmb(nome);
+      while (ids.has(id)) id = `${id}-2`;
+      ids.add(id); out.push({ id, nome, pesoG });
+    }
+    d.embalagens = out;
+  }
+  const embIds = new Set(d.embalagens.map(e => e.id));
+  const ativos = new Map(catalog.products.filter(p => p.ativo !== false).map(p => [String(p.id).toUpperCase(), p.id]));
+  if (body.produtos && typeof body.produtos === 'object') {
+    for (const [cod, v] of Object.entries(body.produtos)) {
+      const id = ativos.get(String(cod).trim().toUpperCase());
+      if (!id || !v || typeof v !== 'object') continue;
+      const atual = d.produtos[id] || { liquidoG: null, embalagem: '' };
+      if ('liquidoG' in v) {
+        const g = gramas(v.liquidoG, 50000);
+        if (Number.isNaN(g)) throw new ErroTiny(`Peso líquido inválido em ${id} (gramas, até 50 kg).`, { status: 422 });
+        atual.liquidoG = g;
+      }
+      if ('embalagem' in v) atual.embalagem = embIds.has(String(v.embalagem)) ? String(v.embalagem) : '';
+      d.produtos[id] = atual;
+    }
+  }
+  // fórmula ligada a uma embalagem removida fica sem embalagem
+  for (const pr of Object.values(d.produtos)) if (pr.embalagem && !embIds.has(pr.embalagem)) pr.embalagem = '';
+  await savePesos(d);
+  return verPesos(catalog);
+}
+
+/** envia os pesos de até LOTE_PRODUTOS produtos ao Tiny (a tela repete até acabar) */
+export async function enviarPesos(catalog, codigos) {
+  const d = await getPesos();
+  const mapa = await getMapaProdutos();
+  const lista = [...new Set((Array.isArray(codigos) ? codigos : []).map(c => String(c || '').trim().toUpperCase()))].filter(Boolean).slice(0, LOTE_PRODUTOS);
+  const resultados = [];
+  for (const codigo of lista) {
+    const p = catalog.products.find(x => String(x.id).toUpperCase() === codigo && x.ativo !== false);
+    if (!p) { resultados.push({ codigo, ok: false, erro: 'Código fora do catálogo.' }); continue; }
+    const pr = d.produtos[p.id];
+    const bruto = pesoBruto(pr, d.embalagens);
+    if (!pr || !(pr.liquidoG > 0) || !bruto) { resultados.push({ codigo, ok: false, erro: 'Falta o peso líquido ou o peso da embalagem.' }); continue; }
+    try {
+      let id = mapa[codigo];
+      if (!id) {
+        const achado = await tinyApi('GET', `/produtos?codigo=${encodeURIComponent(codigo)}&limit=5`);
+        const ja = (achado.itens || []).find(it => String(it.sku || '').toUpperCase() === codigo);
+        if (!ja) { resultados.push({ codigo, ok: false, erro: 'Produto ainda não cadastrado no Tiny.' }); continue; }
+        id = mapa[codigo] = ja.id;
+      }
+      // lê o produto para manter o nome e as medidas que já estão no Tiny
+      const atual = await tinyApi('GET', `/produtos/${encodeURIComponent(id)}`);
+      const dim = atual.dimensoes || {};
+      const dimensoes = { pesoLiquido: Math.round(pr.liquidoG) / 1000, pesoBruto: Math.round(bruto) / 1000 };
+      for (const k of ['largura', 'altura', 'comprimento', 'diametro']) if (dim[k] !== null && dim[k] !== undefined) dimensoes[k] = dim[k];
+      if (dim.embalagem && (dim.embalagem.id || dim.embalagem.tipo)) dimensoes.embalagem = { id: dim.embalagem.id ?? null, tipo: dim.embalagem.tipo ?? null };
+      await tinyApi('PUT', `/produtos/${encodeURIComponent(id)}`, { descricao: atual.descricao || descricaoProduto(p), dimensoes });
+      d.enviados[p.id] = { assinatura: assinatura(pr.liquidoG, bruto), em: new Date().toISOString() };
+      resultados.push({ codigo, ok: true, liquidoG: pr.liquidoG, brutoG: bruto });
+    } catch (err) {
+      if (!(err instanceof ErroTiny)) throw err;
+      resultados.push({ codigo, ok: false, erro: err.message });
+      if (err.codigo === 'limite' || err.codigo === 'reconectar') break;
+    }
+  }
+  await Promise.all([savePesos(d), saveMapaProdutos(mapa)]);
   return { resultados };
 }

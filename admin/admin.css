@@ -466,3 +466,31 @@ input:focus,select:focus,textarea:focus{border-color:var(--teal);box-shadow:0 0 
 @media (max-width:640px){.end-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.end-grid>*{grid-column:span 2!important}.end-grid .end-numero,.end-grid .end-complemento{grid-column:span 1!important}}
 #tinyCard .acts{display:flex;flex-wrap:wrap;gap:8px}
 #tinyCard .card__head{flex-wrap:wrap}
+
+/* pesos para a nota fiscal */
+.pes-emb input[data-en="nome"]{width:100%;min-width:180px}
+.pes-bar{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
+.pes-bar input[type=search]{flex:1 1 180px;min-width:0;padding:8px 12px;border:1px solid var(--line);border-radius:10px;font:inherit}
+.pes-tab .pes-nome{min-width:200px}
+.pes-tab select{max-width:210px}
+.pes-tab .affix input,.pes-emb .affix input{width:76px}
+.pes-colar textarea{width:100%;font-family:ui-monospace,Menlo,monospace;font-size:13px}
+#pesosCard .acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+@media (max-width:700px){
+  #pesosCard .table-wrap{overflow:visible;border:0;background:none}
+  .pes-tab thead,.pes-emb thead{display:none}
+  .pes-tab,.pes-tab tbody,.pes-emb,.pes-emb tbody{display:block;width:100%;min-width:0!important}
+  .pes-tab tr{display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:12px;margin-bottom:10px;background:#fff}
+  .pes-tab td{display:block;padding:0;border:0;text-align:left}
+  .pes-tab td:nth-child(2){min-width:0;font-size:13px}
+  .pes-tab td:nth-child(3){grid-column:1 / 2}
+  .pes-tab td:nth-child(4){grid-column:2 / 3}
+  .pes-tab td:nth-child(4) select{width:100%;max-width:none}
+  .pes-tab td:nth-child(5)::before{content:"Bruto: ";color:var(--muted)}
+  .pes-tab td:nth-child(6){text-align:right}
+  .pes-emb tr{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+  .pes-emb td{display:block;padding:0;border:0}
+  .pes-emb td:first-child{grid-column:1 / -1}
+  .pes-emb td:nth-child(3)::after{content:" fórmulas";color:var(--muted);font-size:12px}
+  .pes-emb input[data-en="nome"]{min-width:0}
+}

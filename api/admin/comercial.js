@@ -40,6 +40,9 @@
    POST ?r=tiny-testar / ?r=tiny-desconectar
    GET  ?r=tiny-produtos              → catálogo comparado com os produtos do Tiny
    POST ?r=tiny-produtos { codigos }  → cadastra no Tiny (até 5 por chamada)
+   GET  ?r=tiny-pesos                 → embalagens e pesos por fórmula (só no painel)
+   PUT  ?r=tiny-pesos { embalagens, produtos } → salva os pesos (gramas)
+   POST ?r=tiny-pesos { codigos }     → envia os pesos ao Tiny (até 5 por chamada)
    O cron diário também confere os estornos dos pagamentos pela InfinitePay e renova a ligação com o Tiny.
    Cancelar ou devolver a venda cancela as cobranças em aberto dela. */
 import crypto from 'node:crypto';
@@ -68,7 +71,7 @@ import {
 } from '../_lib/cobrancas.js';
 import {
   tinyConfigurado, statusTiny, salvarFiscal, iniciarConexao, concluirConexao, desconectar as desconectarTiny,
-  testarConexao, renovar as renovarTiny, previaProdutos, cadastrarProdutos, ErroTiny,
+  testarConexao, renovar as renovarTiny, previaProdutos, cadastrarProdutos, verPesos, salvarPesos, enviarPesos, ErroTiny,
 } from '../_lib/tiny.js';
 import {
   parseCsv, getPlanilhaCfg, configurarPlanilha, planilhaLigada, googleConfigurado, emailContaServico,
@@ -148,6 +151,13 @@ async function rotaTiny(req, r, body) {
       const { catalog } = await getCatalog();
       return json(await previaProdutos(catalog));
     }
+    if (r === 'tiny-pesos' && req.method !== 'POST') {
+      const { catalog } = await getCatalog();
+      if (req.method === 'GET') return json(await verPesos(catalog));
+      const res = await salvarPesos(catalog, body);
+      await audit({ ator: ADMIN, acao: 'tiny.pesos', alvo: `${res.embalagens.length} embalagens, ${res.itens.filter(i => i.liquidoG).length} pesos líquidos` });
+      return json(res);
+    }
     if (req.method === 'PUT' && r === 'tiny') {
       const res = await salvarFiscal(body);
       if (res.error) return json({ error: res.error }, 422);
@@ -163,6 +173,13 @@ async function rotaTiny(req, r, body) {
     }
     if (r === 'tiny-testar') { await testarConexao(); return json(await statusTiny(req)); }
     if (r === 'tiny-desconectar') { await desconectarTiny(); await audit({ ator: ADMIN, acao: 'tiny.desconectar', alvo: 'Tiny' }); return json(await statusTiny(req)); }
+    if (r === 'tiny-pesos') {
+      const { catalog } = await getCatalog();
+      const res = await enviarPesos(catalog, body.codigos);
+      const ok = res.resultados.filter(x => x.ok).length, erros = res.resultados.filter(x => !x.ok).length;
+      if (ok || erros) await audit({ ator: ADMIN, acao: 'tiny.pesos.enviar', resultado: erros ? 'parcial' : 'ok', alvo: `${ok} enviados${erros ? `, ${erros} com erro` : ''}` });
+      return json(res);
+    }
     if (r === 'tiny-produtos') {
       const { catalog } = await getCatalog();
       const res = await cadastrarProdutos(catalog, body.codigos);

@@ -26,7 +26,7 @@ const SIT = {
 };
 
 /** monta o card; devolve { carregar } */
-export function montarTiny({ mount, api, toast, sessaoExpirou }) {
+export function montarTiny({ mount, api, toast, sessaoExpirou, onMudou = () => {} }) {
   const st = { s: null, prev: null, marcados: new Set(), rodando: false, log: [] };
   const $ = sel => mount.querySelector(sel);
 
@@ -138,6 +138,7 @@ export function montarTiny({ mount, api, toast, sessaoExpirou }) {
     st.rodando = false;
     toast(erros ? `${feitos} cadastrados, ${erros} com erro.` : `${feitos} ${feitos === 1 ? 'produto cadastrado' : 'produtos cadastrados'} no Tiny.`, erros ? 'err' : 'ok');
     await comparar();
+    onMudou();
   }
 
   mount.addEventListener('change', e => {
@@ -171,7 +172,7 @@ export function montarTiny({ mount, api, toast, sessaoExpirou }) {
       const r = await api(`${ROTA}?r=tiny-desconectar`, { method: 'POST', body: {} });
       if (sessaoExpirou(r)) return;
       if (!r.ok) return toast(r.data.error || 'Erro ao desconectar.', 'err');
-      st.s = r.data; st.prev = null; render(); toast('Tiny desconectado.');
+      st.s = r.data; st.prev = null; render(); toast('Tiny desconectado.'); onMudou();
     } else if (t === 'fiscal') {
       const r = await api(`${ROTA}?r=tiny`, { method: 'PUT', body: { ncm: $('#tnNcm').value, origem: $('#tnOrigem').value, unidade: $('#tnUn').value } });
       if (sessaoExpirou(r)) return;

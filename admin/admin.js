@@ -9,6 +9,7 @@ import { painelCobrancas } from './cobrancas.js';
 import { OBJETIVOS, objetivosDe, objetivosDaBusca } from './objetivos.js';
 import { montarSino, textoAbertura, rastreada } from './atividade.js';
 import { montarTiny } from './tiny.js';
+import { montarPesos } from './pesos.js';
 import { enderecoHTML, lerEndereco, ligarCep } from './endereco.js';
 const OBJ_NOME = Object.fromEntries(OBJETIVOS.map(o => [o.id, o.nome]));
 
@@ -2124,11 +2125,13 @@ $('#pgForm').addEventListener('submit', async e => {
   pg.data = r.data; renderPagamentosCfg();
   toast('Pagamentos salvos.', 'ok');
 });
-let tinyCard = null;
+let tinyCard = null, pesosCard = null;
 async function loadParametros() {
   loadPagamentosCfg();
-  if (!tinyCard) tinyCard = montarTiny({ mount: $('#tinyCard'), api, toast, sessaoExpirou: r => { if (r.status === 401) { showLogin('Sua sessão expirou. Entre de novo.'); return true; } return false; } });
-  tinyCard.carregar();
+  const sessaoExpirou = r => { if (r.status === 401) { showLogin('Sua sessão expirou. Entre de novo.'); return true; } return false; };
+  if (!pesosCard) pesosCard = montarPesos({ mount: $('#pesosCard'), api, toast, sessaoExpirou });
+  if (!tinyCard) tinyCard = montarTiny({ mount: $('#tinyCard'), api, toast, sessaoExpirou, onMudou: () => pesosCard.carregar() });
+  tinyCard.carregar(); pesosCard.carregar();
   const r = await api('/api/admin/comercial?r=parametros');
   if (r.status === 401) return showLogin('Sua sessão expirou. Entre de novo.');
   if (!r.ok) return toast(r.data.error || 'Erro ao carregar parâmetros.', 'err');

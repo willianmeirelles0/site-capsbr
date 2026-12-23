@@ -23,7 +23,7 @@ const store = await import('../api/_lib/store.js');
 const { getCatalog } = await import('../api/_lib/catalog.js');
 
 /* ---------- Tiny simulado ---------- */
-const T = { tokens: 0, chamadas: [], produtos: [], limiteEm: null, refreshInvalido: false, seq: 100, accessValido: new Set() };
+const T = { tokens: 0, chamadas: [], produtos: [], puts: [], limiteEm: null, refreshInvalido: false, seq: 100, accessValido: new Set() };
 const fetchReal = globalThis.fetch;
 globalThis.fetch = async (url, opts = {}) => {
   const u = String(url);
@@ -45,6 +45,13 @@ globalThis.fetch = async (url, opts = {}) => {
     if (!T.accessValido.has(auth.replace('Bearer ', ''))) return new Response(JSON.stringify({ mensagem: 'token inválido' }), { status: 401 });
     if (T.limiteEm !== null && T.chamadas.filter(c => c.metodo === 'POST').length > T.limiteEm && metodo === 'POST') return new Response('{}', { status: 429, headers: { 'X-RateLimit-Reset': '12' } });
     if (rota === '/info') return new Response(JSON.stringify({ razaoSocial: 'CapsBR Nutracêuticos Ltda', fantasia: 'CapsBR', cpfCnpj: 'x' }), { status: 200 });
+    const porId = rota.match(/^\/produtos\/(\d+)$/);
+    if (porId) {
+      const p = T.produtos.find(x => String(x.id) === porId[1]);
+      if (!p) return new Response(JSON.stringify({ mensagem: 'não encontrado' }), { status: 404 });
+      if (metodo === 'GET') return new Response(JSON.stringify({ id: p.id, sku: p.sku, descricao: p.descricao, dimensoes: p.dimensoes || { largura: 6, altura: 9, comprimento: 6, diametro: null, pesoLiquido: null, pesoBruto: null, embalagem: { id: 3, tipo: 3, descricao: 'Pote' } } }), { status: 200 });
+      if (metodo === 'PUT') { const b = JSON.parse(opts.body); T.puts.push({ id: p.id, body: b }); if (!b.descricao) return new Response('{}', { status: 400 }); Object.assign(p, b); return new Response(null, { status: 204 }); }
+    }
     if (rota.startsWith('/produtos') && metodo === 'GET') {
       const q = new URL('http://x' + rota).searchParams;
       let itens = T.produtos;
@@ -208,6 +215,74 @@ test('produtos: prévia compara com o Tiny, cadastra em lotes, nunca duplica e n
 
   pv = await (await asend('GET', '/api/admin/comercial?r=tiny-produtos')).json();
   assert.equal(pv.itens.filter(i => i.situacao === 'existe').length, 1 + 4 + 1);
+});
+
+test('pesos: embalagens sugeridas, bruto = líquido + embalagem, envio ao Tiny mantém as medidas e nome', async () => {
+  const { catalog } = await getCatalog();
+  const ativos = catalog.products.filter(p => p.ativo !== false);
+  let v = await (await asend('GET', '/api/admin/comercial?r=tiny-pesos')).json();
+  assert.equal(v.itens.length, ativos.length);
+  assert.ok(v.embalagens.length >= 1 && v.embalagens.every(e => e.pesoG === null));
+  assert.ok(v.itens.every(i => i.embalagem), 'toda fórmula já vem ligada a uma embalagem pelo tamanho');
+  const c0 = v.itens.find(i => i.noTiny);
+  const emb0 = v.embalagens.find(e => e.id === c0.embalagem);
+  assert.equal(emb0.nome, tiny.embalagemSugerida(ativos.find(p => p.id === c0.codigo)));
+  assert.equal(c0.tiny, 'nao');
+  assert.equal(tiny.liquidoDoTamanho({ tamanho: '14 sachês de 6 g' }), 84);
+  assert.equal(tiny.liquidoDoTamanho({ tamanho: 'pó · 1,2 kg' }), 1200);
+  assert.equal(tiny.liquidoDoTamanho({ tamanho: '60 cápsulas' }), null);
+
+  // validação
+  assert.equal((await asend('PUT', '/api/admin/comercial?r=tiny-pesos', { produtos: { [c0.codigo]: { liquidoG: '-3' } } })).status, 422);
+  assert.equal((await asend('PUT', '/api/admin/comercial?r=tiny-pesos', { embalagens: [{ nome: '', pesoG: 10 }] })).status, 422);
+
+  // sem peso da embalagem: ainda não há bruto e não envia
+  v = await (await asend('PUT', '/api/admin/comercial?r=tiny-pesos', { produtos: { [c0.codigo]: { liquidoG: '30,5' }, 'X-999': { liquidoG: 1 } } })).json();
+  assert.equal(v.itens.find(i => i.codigo === c0.codigo).liquidoG, 30.5);
+  assert.equal(v.itens.find(i => i.codigo === c0.codigo).brutoG, null);
+  let r = await (await asend('POST', '/api/admin/comercial?r=tiny-pesos', { codigos: [c0.codigo] })).json();
+  assert.match(r.resultados[0].erro, /peso da embalagem/);
+
+  v = await (await asend('PUT', '/api/admin/comercial?r=tiny-pesos', { embalagens: v.embalagens.map(e => ({ ...e, pesoG: e.id === emb0.id ? '22' : e.pesoG })) })).json();
+  assert.equal(v.itens.find(i => i.codigo === c0.codigo).brutoG, 52.5);
+
+  // envio: lê o produto, mantém descrição e medidas, grava os pesos em kg
+  const tinyP = T.produtos.find(p => p.sku === c0.codigo);
+  const descAntes = tinyP.descricao;
+  r = await (await asend('POST', '/api/admin/comercial?r=tiny-pesos', { codigos: [c0.codigo, 'X-999'] })).json();
+  assert.equal(r.resultados[0].ok, true, JSON.stringify(r.resultados[0]));
+  assert.equal(r.resultados[1].ok, false);
+  const put = T.puts[T.puts.length - 1].body;
+  assert.equal(put.descricao, descAntes, 'o nome que está no Tiny não muda');
+  assert.equal(put.dimensoes.pesoLiquido, 0.031);
+  assert.equal(put.dimensoes.pesoBruto, 0.053);
+  assert.equal(put.dimensoes.largura, 6);
+  assert.deepEqual(put.dimensoes.embalagem, { id: 3, tipo: 3 });
+  assert.ok(!JSON.stringify(put).match(/custo|fornecedor|preco/i));
+  v = await (await asend('GET', '/api/admin/comercial?r=tiny-pesos')).json();
+  assert.equal(v.itens.find(i => i.codigo === c0.codigo).tiny, 'ok');
+
+  // mudou o peso: fica desatualizado no Tiny
+  v = await (await asend('PUT', '/api/admin/comercial?r=tiny-pesos', { produtos: { [c0.codigo]: { liquidoG: 31 } } })).json();
+  assert.equal(v.itens.find(i => i.codigo === c0.codigo).tiny, 'desatualizado');
+
+  // remover a embalagem desliga as fórmulas dela
+  v = await (await asend('PUT', '/api/admin/comercial?r=tiny-pesos', { embalagens: v.embalagens.filter(e => e.id !== emb0.id) })).json();
+  assert.equal(v.itens.find(i => i.codigo === c0.codigo).embalagem, '');
+
+  // produto novo cadastrado com pesos já vai com eles
+  const falta = ativos.find(p => !T.produtos.some(x => x.sku === p.id));
+  v = await (await asend('PUT', '/api/admin/comercial?r=tiny-pesos', { embalagens: [...v.embalagens, { nome: 'Pote teste', pesoG: 20 }], produtos: {} })).json();
+  const embT = v.embalagens.find(e => e.nome === 'Pote teste');
+  await asend('PUT', '/api/admin/comercial?r=tiny-pesos', { produtos: { [falta.id]: { liquidoG: 40, embalagem: embT.id } } });
+  await asend('POST', '/api/admin/comercial?r=tiny-produtos', { codigos: [falta.id] });
+  const criado = T.produtos.find(x => x.sku === falta.id);
+  assert.deepEqual(criado.dimensoes, { pesoLiquido: 0.04, pesoBruto: 0.06 });
+  v = await (await asend('GET', '/api/admin/comercial?r=tiny-pesos')).json();
+  assert.equal(v.itens.find(i => i.codigo === falta.id).tiny, 'ok');
+
+  // pesos nunca aparecem para o vendedor nem no site
+  assert.ok(!JSON.stringify(catalog).includes('liquidoG'));
 });
 
 test('desconectar apaga os tokens', async () => {
